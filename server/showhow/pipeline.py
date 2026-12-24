@@ -327,6 +327,10 @@ def process(job: dict) -> None:
     db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, eta=None, error=warning, rev=rev, video_rev=rev)
     (path / "progress.jsonl").unlink(missing_ok=True)
     print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
+    if len(steps) > 40:  # a long PDF takes a while, so have it waiting
+        from . import render
+        author = db.one("SELECT name FROM users WHERE id=?", job["user_id"])["name"]
+        render.prepare(db.one("SELECT * FROM recordings WHERE id=?", rec_id), doc, author, "pdf")
     notify.send(job["user_id"], "ready", "Your guide is ready", f"{title}, {len(steps)} step{'s' * (len(steps) != 1)}", rec_id)
 
 

@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
@@ -16,6 +17,8 @@ from . import pipeline
 ASSETS = Path(__file__).parent / "assets"
 SIGNAL = (255, 75, 31)
 _env = Environment(loader=FileSystemLoader(ASSETS), autoescape=True)
+_pool = ThreadPoolExecutor(1, "export")  # rendering is memory hungry, so one at a time
+_jobs: dict[tuple, Future] = {}
 _lock = threading.Lock()
 
 
@@ -46,29 +49,48 @@ def _atomic(dst: Path, write) -> Path:
     return dst
 
 
+def prepare(rec: dict, doc: dict, author: str, kind: str) -> Future:
+    """Make an export in the background. Asking again for the same version joins the work already under way."""
+    key = (rec["id"], rec["rev"], kind)
+    with _lock:
+        job = _jobs.get(key)
+        if job is None:
+            job = _pool.submit(pdf, rec, doc, author) if kind == "pdf" else _pool.submit(markdown_zip, rec, doc)
+            _jobs[key] = job
+            fresh = True
+        else:
+            fresh = False
+    if fresh:
+        job.add_done_callback(lambda _: _jobs.pop(key, None))  # outside the lock: it may run at once
+    return job
+
+
+def _tidy(dst: Path) -> None:
+    for old in dst.parent.glob(f"guide*{dst.suffix}"):
+        if old != dst:
+            old.unlink(missing_ok=True)
+
+
 def pdf(rec: dict, doc: dict, author: str) -> Path:
     base = pipeline.folder(rec["id"])
     dst = base / f"guide-{rec['rev']}.pdf"
-    with _lock:  # rendering is memory hungry, so one at a time
-        if dst.exists():
-            return dst
-        from weasyprint import HTML
-        steps = []
-        for s in doc["steps"]:
-            shot = base / "shots" / s["shot"] if s.get("shot") else None
-            ratio = None
-            if shot and shot.exists():
-                with Image.open(shot) as im:
-                    ratio = im.width / im.height
-            steps.append({**s, "src": shot.as_uri() if ratio else None, "ratio": ratio})
-        page = _env.get_template("sop.html").render(
-            doc=doc, steps=steps, author=author, duration=rec["duration"], ref=rec["id"][:8].upper(),
-            rev=rec["rev"], date=time.strftime("%B %-d, %Y", time.localtime(rec["updated"])))
-        _atomic(dst, lambda p: HTML(string=page, base_url=str(ASSETS)).write_pdf(
-            p, optimize_images=True, jpeg_quality=88, dpi=200, pdf_variant="pdf/ua-1"))
-        for old in base.glob("guide-*.pdf"):
-            if old != dst:
-                old.unlink(missing_ok=True)
+    if dst.exists():
+        return dst
+    from weasyprint import HTML
+    steps = []
+    for s in doc["steps"]:
+        shot = base / "shots" / s["shot"] if s.get("shot") else None
+        ratio = None
+        if shot and shot.exists():
+            with Image.open(shot) as im:
+                ratio = im.width / im.height
+        steps.append({**s, "src": shot.as_uri() if ratio else None, "ratio": ratio})
+    page = _env.get_template("sop.html").render(
+        doc=doc, steps=steps, author=author, duration=rec["duration"], ref=rec["id"][:8].upper(),
+        rev=rec["rev"], date=time.strftime("%B %-d, %Y", time.localtime(rec["updated"])))
+    _atomic(dst, lambda p: HTML(string=page, base_url=str(ASSETS)).write_pdf(
+        p, optimize_images=True, jpeg_quality=88, dpi=200, pdf_variant="pdf/ua-1"))
+    _tidy(dst)
     return dst
 
 
@@ -87,6 +109,9 @@ def annotated(shot: Path, step: dict, dst) -> None:
 
 def markdown_zip(rec: dict, doc: dict) -> Path:
     base = pipeline.folder(rec["id"])
+    dst = base / f"guide-{rec['rev']}.zip"
+    if dst.exists():
+        return dst
     out = [f"# {doc['title']}", "", doc["summary"], ""]
     if doc["purpose"]:
         out += ["## Purpose", "", doc["purpose"], ""]
@@ -115,5 +140,6 @@ def markdown_zip(rec: dict, doc: dict) -> Path:
                 out.extend(["## When you're done", "", doc["outcome"], ""])
             z.writestr("guide.md", "\n".join(out))
 
-    with _lock:
-        return _atomic(base / "guide.zip", write)
+    _atomic(dst, write)
+    _tidy(dst)
+    return dst

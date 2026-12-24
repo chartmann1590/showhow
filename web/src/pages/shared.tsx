@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { api, type Cue, type Doc } from '../api'
 import { Player, type PlayerHandle } from '../player'
-import { Logo, Menu, Rich, Spinner, useTitle } from '../ui'
+import { Logo, Menu, Rich, Spinner, useExport, useTitle } from '../ui'
 import { Contents, Head, StepView } from './guide'
 
 type SharedGuide = { title: string; doc: Doc; duration: number; updated: number; width: number; height: number; cues: Cue[]; author: string }
@@ -14,6 +14,7 @@ export function Shared() {
   const [g, setG] = useState<SharedGuide | null>(null)
   const [error, setError] = useState('')
   const player = useRef<PlayerHandle>(null)
+  const exportAs = useExport(`/share/${token}`)
   useTitle(g?.title ?? 'Shared guide')
   useEffect(() => { api<SharedGuide>(`/share/${token}`).then(setG).catch((e) => setError(e.message)) }, [token])
   if (error) return <div className="center-page"><Logo size={34} /><h1>This guide isn't available</h1><p className="muted">{error}</p></div>
@@ -23,7 +24,7 @@ export function Shared() {
     <>
       <header className="topbar"><div className="topbar-in"><Logo /><div className="topbar-end">
         <Menu label="Download" className="btn primary" button={<><Download size={17} aria-hidden />Download</>}>
-          <a href={`${base}/export/pdf`} download><FileText size={18} /><span><b>PDF guide</b><small>Ready to print or send</small></span></a>
+          <button type="button" onClick={() => exportAs('pdf')}><FileText size={18} /><span><b>PDF guide</b><small>Ready to print or send</small></span></button>
           <a href={`${base}/files/captioned.mp4?download=true`} download><Film size={18} /><span><b>Captioned video</b><small>MP4 with captions built in</small></span></a>
         </Menu></div></div></header>
       <main className="page shared">

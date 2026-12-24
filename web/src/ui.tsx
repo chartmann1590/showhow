@@ -1,6 +1,6 @@
 import { AlertCircle, Check, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Session, Step, User } from './api'
+import { api, type Session, type Step, type User } from './api'
 
 export const SessionContext = createContext<{ session: Session; reload: () => Promise<void> }>(null!)
 export const useSession = () => useContext(SessionContext)
@@ -131,4 +131,21 @@ export function Switch({ checked, onChange, label, hint, disabled }: { checked: 
 
 export function useTitle(title: string) {
   useEffect(() => { document.title = title ? `${title} · Showhow` : 'Showhow' }, [title])
+}
+
+/** Download an export. Long guides take minutes to lay out, so ask until the file is ready instead of holding one request open. */
+export function useExport(base: string) {
+  const toast = useToast()
+  return async (kind: 'pdf' | 'markdown') => {
+    try {
+      for (let told = false; !(await api<{ ready: boolean }>(`${base}/export/${kind}?check=true`)).ready;) {
+        if (!told) toast('Preparing your file. The download starts by itself.')
+        told = true
+      }
+      const a = document.createElement('a')
+      a.href = `/api${base}/export/${kind}`
+      a.download = ''
+      a.click()
+    } catch (e) { toast((e as Error).message, true) }
+  }
 }

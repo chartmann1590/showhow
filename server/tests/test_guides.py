@@ -234,3 +234,17 @@ def test_narration_waits_for_the_gpu_and_a_failure_is_shown(monkeypatch, tmp_pat
     pipeline.process(db.one("SELECT * FROM recordings WHERE id=?", ready))
     rec = member.get(f"/api/recordings/{ready}").json()
     assert rec["status"] == "ready" and "transcribed" in rec["error"]
+
+
+def test_a_slow_export_is_polled_for(member, ready, monkeypatch):
+    from concurrent.futures import Future
+
+    from showhow import render
+    slow = Future()
+    slow.result = lambda timeout=None: (_ for _ in ()).throw(TimeoutError())
+    url = f"/api/recordings/{ready}/export/pdf?check=true"
+    with monkeypatch.context() as patch:
+        patch.setattr(render, "prepare", lambda *a: slow)
+        assert member.get(url).json() == {"ready": False}
+    assert member.get(url).json() == {"ready": True}
+    assert member.get(f"/api/recordings/{ready}/export/nonsense").status_code == 404

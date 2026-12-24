@@ -303,17 +303,23 @@ def _file(rec: dict, name: str, download: bool) -> Response:
     return FileResponse(path, media_type=kind, headers=headers)
 
 
-def _export(rec: dict, kind: str) -> Response:
+def _export(rec: dict, kind: str, check: bool) -> Response | dict:
+    """`check` answers within seconds whether the file is ready, because proxies cut off requests that stay silent for long."""
+    if kind not in ("pdf", "markdown"):
+        raise HTTPException(404, "No such export.")
     if not rec["doc"]:
         raise HTTPException(409, "This guide isn't ready yet.")
     doc, name = json.loads(rec["doc"]), render.file_name(rec["title"])
     author = db.one("SELECT name FROM users WHERE id=?", rec["user_id"])["name"]
-    if kind == "pdf":
-        path = render.pdf(rec, doc, author)
-        return FileResponse(path, media_type="application/pdf", filename=name + ".pdf")
-    if kind == "markdown":
-        return FileResponse(render.markdown_zip(rec, doc), media_type="application/zip", filename=name + ".zip")
-    raise HTTPException(404, "No such export.")
+    job = render.prepare(rec, doc, author, kind)
+    if check:
+        try:
+            job.result(20)
+        except TimeoutError:
+            return {"ready": False}
+        return {"ready": True}
+    path = job.result()
+    return FileResponse(path, media_type="application/pdf" if kind == "pdf" else "application/zip", filename=name + path.suffix)
 
 
 @router.get("/recordings/{rec_id}/files/{name}")
@@ -322,8 +328,8 @@ def recording_file(rec_id: str, name: str, download: bool = False, user: dict = 
 
 
 @router.get("/recordings/{rec_id}/export/{kind}")
-def recording_export(rec_id: str, kind: str, user: dict = Depends(current_user)):
-    return _export(owned(rec_id, user), kind)
+def recording_export(rec_id: str, kind: str, check: bool = False, user: dict = Depends(current_user)):
+    return _export(owned(rec_id, user), kind, check)
 
 
 def _shared(token: str) -> dict:
@@ -353,8 +359,8 @@ def shared_file(token: str, name: str, download: bool = False):
 
 
 @router.get("/share/{token}/export/{kind}")
-def shared_export(token: str, kind: str):
-    return _export(_shared(token), kind)
+def shared_export(token: str, kind: str, check: bool = False):
+    return _export(_shared(token), kind, check)
 
 
 # ----------------------------------------------------------------- desktop apps

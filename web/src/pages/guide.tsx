@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { ago, api, clock, stageLabel, type Doc, type Recording, type Step } from '../api'
 import { Player, type PlayerHandle } from '../player'
-import { Confirm, Dialog, Menu, Rich, Shot, Spinner, useTitle, useToast } from '../ui'
+import { Confirm, Dialog, Menu, Rich, Shot, Spinner, useExport, useTitle, useToast } from '../ui'
 import { useNavigate } from './router'
 
 const STAGES = ['converting', 'listening', 'finding', 'watching', 'writing', 'captioning']
@@ -16,6 +16,7 @@ export function Guide() {
   const [rec, setRec] = useState<Recording | null>(null)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState<Doc | null>(null)
+  const exportAs = useExport(`/recordings/${id}`)
   const [saving, setSaving] = useState(false)
   const [dialog, setDialog] = useState<'' | 'delete' | 'retry' | 'share' | 'discard'>('')
   const [step, setStep] = useState(0)
@@ -95,13 +96,13 @@ export function Guide() {
               <button type="button" className="btn" onClick={() => setDraft(structuredClone(rec.doc))}><Pencil size={17} aria-hidden />Edit</button>
               <button type="button" className="btn" onClick={() => setDialog('share')}><Link2 size={17} aria-hidden />Share</button>
               <Menu label="Download" className="btn primary" button={<><Download size={17} aria-hidden />Download</>}>
-                <a href={`${base}/export/pdf`} download><FileText size={18} /><span><b>PDF guide</b><small>Ready to print or send</small></span></a>
+                <button type="button" onClick={() => exportAs('pdf')}><FileText size={18} /><span><b>PDF guide</b><small>Ready to print or send</small></span></button>
                 {stale
                   ? <button type="button" disabled={rec.stage === 'rendering'} onClick={() => api<Recording>(`/recordings/${rec.id}/render`, { method: 'POST' }).then(setRec).catch((e) => toast(e.message, true))}><RefreshCw size={18} /><span><b>Update captioned video</b><small>Captions changed since the last render</small></span></button>
                   : <a href={`${base}/files/captioned.mp4?download=true`} download><Film size={18} /><span><b>Captioned video</b><small>MP4 with captions built in</small></span></a>}
                 <a href={`${base}/files/video.mp4?download=true`} download><Film size={18} /><span><b>Original video</b><small>MP4 without captions</small></span></a>
                 <a href={`${base}/files/captions.srt?download=true`} download><FileText size={18} /><span><b>Caption file</b><small>SRT for YouTube and editors</small></span></a>
-                <a href={`${base}/export/markdown`} download><FileText size={18} /><span><b>Markdown</b><small>Zip with images, for wikis</small></span></a>
+                <button type="button" onClick={() => exportAs('markdown')}><FileText size={18} /><span><b>Markdown</b><small>Zip with images, for wikis</small></span></button>
               </Menu>
               <Menu label="More" className="btn square" button={<MoreHorizontal size={19} />}>
                 <button type="button" onClick={() => setDialog('retry')}><RefreshCw size={17} />Write it again</button>
