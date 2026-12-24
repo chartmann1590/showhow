@@ -191,6 +191,8 @@ Go through the notes in order and write the steps.
   clicking into a field and typing in it, or two notes about one typing session. Opening a menu and choosing from it is
   also one step, for example "In the **File** menu, click **Export**." Name every submenu on the way.
   Every note number appears exactly once.
+  People explain while they point, so neighbouring notes can repeat one action. Write it once, and give that step all
+  of their numbers.
 - title: starts with a verb, 3 to 8 words, in sentence case like "Open the invoices page", no full stop.
   Say what is achieved ("Add a new slide"), and never give two steps the same title.
 - instruction: 1 to 3 clear sentences in the second person. Put the exact names of buttons, menus and fields in **bold**.
@@ -215,6 +217,23 @@ def _notes(items: list[dict]) -> str:
 def _spread(items: list, most: int) -> list:
     """Evenly spaced items, so the end of a long recording counts as much as its start."""
     return items if len(items) <= most else [items[i * (len(items) - 1) // (most - 1)] for i in range(most)]
+
+
+INTRO = {"type": "object", "required": ["first_line"], "properties": {"first_line": {"type": "integer"}}}
+
+
+def intro(speech: list[dict]) -> float:
+    """When the introduction of a narrated recording is over, in seconds. Zero when it starts right away."""
+    text = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(speech, 1))
+    try:
+        n = _chat(config.text_model, [
+            {"role": "system", "content": "These are the first lines of a spoken tutorial. Some begin with an introduction that "
+             "greets, or says what you will learn and why. Answer with the number of the first line that tells how to do "
+             "something, or 1 when there is no introduction."},
+            {"role": "user", "content": text}], INTRO, 4096, 100)["first_line"]
+    except BadAnswer:
+        return 0.0
+    return speech[n - 1]["start"] if 1 < n <= len(speech) else 0.0
 
 
 SECTIONS = {"type": "object", "required": ["sections"], "properties": {"sections": {

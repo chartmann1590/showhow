@@ -172,13 +172,15 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
     return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
 
 
-def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None) -> None:
+def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None,
+                 last: media.Moment | None = None) -> None:
     """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
     if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 1.5)):
         return
     shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
     later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
-    lines = ocr.typed(shots, _changed, later, (m.after - m.before) / max(1, len(shots) - 1))
+    earlier = media.frame(video, last.before, tmp / "typing" / "earlier.jpg", 2560) if last and last.before < m.before else None
+    lines = ocr.typed(shots, _changed, later, (m.after - m.before) / max(1, len(shots) - 1), earlier)
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
 
@@ -431,7 +433,8 @@ def process(job: dict) -> None:
             else:
                 during = None
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
-            _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None)
+            _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None,
+                         moments[i - 1] if i else None)
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
@@ -455,6 +458,11 @@ def process(job: dict) -> None:
 
         # 5. Write it up.
         step("writing")
+        opening = [s for s in speech if s["start"] < min(120, info["duration"] / 4)]
+        if len(opening) > 3 and not all(n["useful"] for n in notes[:3]):
+            # Tutorials often start with a preview of what is to come. It isn't something to do yet.
+            begins = memory.ask("intro", lambda: ai.intro(opening))
+            notes = [n for n in notes if n["useful"] or n["m"].end > begins] or notes
         notes = _fold(notes) or notes
         ai.unload(config.vision_model)
         told = " ".join(s["text"] for s in speech)
@@ -579,7 +587,9 @@ def _fold(notes: list[dict]) -> list[dict]:
         if last and _same_control(last["control"], n["control"]) and n["m"].t - last["parts"][-1]["m"].end < 30:
             old = last.get("new_text", "").strip()
             if old and text:
-                join = _mentions(text.lower(), old) or _mentions(old.lower(), text)
+                # Correcting or continuing within seconds is still the same typing.
+                soon = n["m"].t - last["parts"][-1]["m"].end < 8 and not (n["useful"] and last["useful"])
+                join = soon or _mentions(text.lower(), old) or _mentions(old.lower(), text)
             elif text:
                 join = "open" not in last["title"].lower()  # clicked into a field, then typed
             else:
@@ -603,7 +613,7 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if not ids:
             continue
         group = [by_n[i] for i in ids]
-        if not all(_same_action(_parts(a)[-1]["m"], b["m"]) or _from_menu(a, b)
+        if not all(_same_action(_parts(a)[-1]["m"], b["m"]) or _from_menu(a, b) or _aside(a, b)
                    for a, b in zip(group, group[1:], strict=False)):
             continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
@@ -656,6 +666,11 @@ def _same_action(a: media.Moment, b: media.Moment) -> bool:
     return typed or b.t - a.end < 2.0
 
 
+def _aside(a: dict, b: dict) -> bool:
+    """The model saw nothing new here while the person was talking, so the writer may cover it with the step before."""
+    return not b.get("useful", True) and bool(b.get("said")) and b["m"].t - _parts(a)[-1]["m"].end < 20
+
+
 def _from_menu(a: dict, b: dict) -> bool:
     """Opening a menu and choosing from it reads best as one step."""
     opened = re.search(r"\b(re)?open\w*\b.*\b(menu|submenu|drop-?down)\b", f"{a['what_changed']} {a['title']}".lower())
@@ -688,7 +703,7 @@ def _title(text: str, notes: list[dict]) -> str:
 def _apps(notes: list[dict]) -> list[str]:
     """The programs used, without the names the model came up with once or twice."""
     count = collections.Counter(n["app"].strip() for n in notes if n["app"].strip())
-    return [a for a, k in count.most_common(6) if k >= max(2, 0.05 * len(notes))] or [a for a, _ in count.most_common(1)]
+    return [a for a, k in count.most_common(6) if k >= max(2, 0.1 * len(notes))] or [a for a, _ in count.most_common(1)]
 
 
 def _step(w: dict, notes: list[dict]) -> dict:

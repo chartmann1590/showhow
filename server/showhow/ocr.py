@@ -131,12 +131,14 @@ def _complete(kept: list[Word], start: Image.Image, later: Image.Image, changed)
     return kept + extra
 
 
-def typed(frames: list[Path], changed, later: Path | None = None, pace: float = 0.5) -> list[list[Word]]:
+def typed(frames: list[Path], changed, later: Path | None = None, pace: float = 0.5,
+          earlier: Path | None = None) -> list[list[Word]]:
     """The text that was typed while these frames were recorded, as lines of words in the order they appeared.
 
     `changed(a, b)` lists the parts of the screen that differ, as fractions. A large change is a page, a menu or a
     dialog. It ends one stretch of typing, and the text that comes with it doesn't count. `later` is a picture from
     just before the next action. There are `pace` seconds between the frames.
+    `earlier` is a picture from the action before.
     """
     if not available or len(frames) < 2:
         return []
@@ -170,6 +172,14 @@ def typed(frames: list[Path], changed, later: Path | None = None, pace: float = 
         after = Image.open(later).convert("RGB")
         if after.size == ims[-1].size and sum(p[2] * p[3] for p in changed(ims[-1], after)) < 0.05:
             kept = _complete(kept, ims[_calm(size)], after, changed)
+    if earlier and kept:
+        # A menu that closes uncovers what was behind it.
+        past = Image.open(earlier).convert("RGB")
+        if past.size == ims[-1].size:
+            w, h = past.size
+            old = words(past, (max(0, int(min(k.x for k in kept)) - 40), max(0, int(min(k.y for k in kept)) - 30),
+                               min(w, int(max(k.x + k.w for k in kept)) + 40), min(h, int(max(k.y + k.h for k in kept)) + 30)))
+            kept = [k for k in kept if not any(_same_place(o, k) and _alike(o.text, k.text) for o in old)]
     # A formula bar shows what is typed in the cell below it.
     kept = [k for k in kept if not any(o is not k and o.y > k.y + k.h and _alike(o.text, k.text) for o in kept)]
     active = [n for n, share in enumerate(size) if n >= _calm(size) and share > 0.1 * max(size[_calm(size):])]
