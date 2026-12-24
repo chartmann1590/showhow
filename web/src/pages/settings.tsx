@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { ago, api, type User } from '../api'
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push'
-import { Dialog, Spinner, Switch, useSession, useTitle, useToast, useUser } from '../ui'
+import { Confirm, Dialog, Spinner, Switch, useSession, useTitle, useToast, useUser } from '../ui'
 
 const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string> }
 
@@ -27,6 +27,7 @@ function You() {
   const user = useUser()
   const { reload } = useSession()
   const toast = useToast()
+  const [leaving, setLeaving] = useState(false)
   return (
     <>
       <form className="card stack" onSubmit={async (e) => { try { await api('/me', { method: 'PATCH', json: form(e) }); await reload(); toast('Saved') } catch (x) { toast((x as Error).message, true) } }}>
@@ -41,6 +42,13 @@ function You() {
         <label>New password<input name="new" type="password" autoComplete="new-password" minLength={10} required /><small>10 characters or more</small></label>
         <div><button className="btn">{user.has_password ? 'Change password' : 'Add password'}</button></div>
       </form>
+      <div className="card stack">
+        <h2>Delete account</h2>
+        <p className="muted">Permanently deletes your account, recordings, guides and share links.</p>
+        <div><button type="button" className="btn danger-text" onClick={() => setLeaving(true)}>Delete account</button></div>
+      </div>
+      {leaving && <Confirm title="Delete your account?" body="Every recording and guide you made will be deleted right away. This can't be undone." action="Delete account" onClose={() => setLeaving(false)}
+        onConfirm={async () => { await api('/me', { method: 'DELETE' }); location.href = '/' }} />}
     </>
   )
 }

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import shutil
 import threading
 import time
 from collections import defaultdict, deque
@@ -227,6 +228,19 @@ def update_me(body: Profile, user: dict = Depends(current_user)):
     return public_user(db.one("SELECT * FROM users WHERE id=?", user["id"]))
 
 
+@router.delete("/me")
+def delete_me(response: Response, user: dict = Depends(current_user)):
+    if user["role"] == "admin" and not db.one("SELECT 1 FROM users WHERE role='admin' AND disabled=0 AND id<>?", user["id"]):
+        raise HTTPException(409, "You're the only admin. Make someone else an admin first.")
+    ids = [r["id"] for r in db.rows("SELECT id FROM recordings WHERE user_id=?", user["id"])]
+    db.run("DELETE FROM users WHERE id=?", user["id"])  # everything else follows by foreign key
+    for rec_id in ids:
+        db.run("DELETE FROM settings WHERE key=?", f"named:{rec_id}")
+        shutil.rmtree(config.rec_dir / rec_id, ignore_errors=True)
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
 class PasswordChange(BaseModel):
     current: str = Field(default="", max_length=256)
     new: str = Field(min_length=10, max_length=256)
@@ -391,6 +405,18 @@ def sso_start(request: Request, next: str = "/"):
     return response
 
 
+def _signing_key(url: str, token: str):
+    # Not PyJWKClient: its "Python-urllib" user agent is blocked by common bot filters such as Cloudflare's.
+    r = httpx.get(url, timeout=10, follow_redirects=True)
+    r.raise_for_status()
+    keys = [k for k in jwt.PyJWKSet.from_dict(r.json()).keys if k.public_key_use in (None, "sig")]
+    kid = jwt.get_unverified_header(token).get("kid")
+    match = [k for k in keys if k.key_id == kid] if kid else keys if len(keys) == 1 else []
+    if not match:
+        raise ValueError("the token was signed with an unknown key")
+    return match[0].key
+
+
 def _verify_id_token(token: str, meta: dict, s: dict, nonce: str) -> dict:
     allowed = [a for a in meta.get("id_token_signing_alg_values_supported", ["RS256"])
                if a in ("RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "EdDSA")]
@@ -400,7 +426,7 @@ def _verify_id_token(token: str, meta: dict, s: dict, nonce: str) -> dict:
         if not key:
             raise ValueError("missing client secret")
     else:
-        key, algs = jwt.PyJWKClient(meta["jwks_uri"], timeout=10).get_signing_key_from_jwt(token).key, allowed
+        key, algs = _signing_key(meta["jwks_uri"], token), allowed
     claims = jwt.decode(token, key, algorithms=algs, audience=s["client_id"], issuer=meta["issuer"], leeway=60,
                         options={"require": ["exp", "iat", "sub"]})
     if not hmac.compare_digest(str(claims.get("nonce", "")), nonce):

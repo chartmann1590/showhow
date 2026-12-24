@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { api } from '../api'
+import { LegalLinks } from './legal'
 import { Logo, useSession, useTitle } from '../ui'
 
 export function Login() {
@@ -46,6 +47,7 @@ export function Login() {
         {session.allow_signup && !session.needs_setup && session.password_login && (
           <button type="button" className="link" onClick={() => { setCreating(!creating); setError('') }}>{signup ? 'I already have an account' : 'Create an account'}</button>
         )}
+        <LegalLinks />
       </main>
       <aside className="login-art" aria-hidden="true"><Demo /></aside>
     </div>

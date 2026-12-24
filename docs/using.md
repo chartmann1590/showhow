@@ -1,5 +1,7 @@
 # Using Showhow
 
+**Contents:** [Record](#record) · [While it works](#while-it-works) · [Edit](#edit) · [Share](#share)
+
 ## Record
 
 **In the browser** (Chrome, Edge or Firefox on a computer): choose **Record**, pick what to share, and do the task after the countdown. *Part of the screen* lets you frame an area first. **Float the controls** keeps a small timer on top of other windows in Chrome and Edge. The recording uploads while you work, so stopping is quick.

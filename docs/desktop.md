@@ -1,5 +1,7 @@
 # Desktop app
 
+**Contents:** [First launch](#first-launch) · [What it records](#what-it-records) · [Build it](#build-it)
+
 For Windows 10 and 11 (64-bit) and macOS 13 or later (Apple silicon and Intel). Download it from your server's *Desktop app* page or from [releases](https://github.com/chartmann1590/showhow/releases).
 
 ## First launch

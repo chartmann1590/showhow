@@ -1,3 +1,4 @@
+import { LegalLinks } from './legal'
 import { Download, FileText, Film } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
@@ -37,6 +38,7 @@ export function Shared() {
           {g.doc.outcome && <section className="outcome"><h2>When you're done</h2><p><Rich text={g.doc.outcome} /></p></section>}
         </article>
       </main>
+      <LegalLinks />
     </>
   )
 }

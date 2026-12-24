@@ -1,5 +1,7 @@
 # Deployment
 
+**Contents:** [Docker](#docker) · [Debian, Ubuntu or a Proxmox container](#debian-ubuntu-or-a-proxmox-container) · [HTTPS](#https) · [Host the desktop apps](#host-the-desktop-apps) · [Back up](#back-up) · [Troubleshooting](#troubleshooting)
+
 Showhow is one Python service with a SQLite database. It needs about 150 MB of memory when idle and up to about 1 GB while it encodes video. The AI models run in Ollama, on the same machine or another one.
 
 ## Docker

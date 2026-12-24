@@ -6,6 +6,15 @@
 
 Showhow records your screen while you do something: build a slide deck, file an invoice, fix a printer. A vision model running on **your** server watches the recording, works out each step and writes a clean standard operating procedure. You edit anything you like, then share a PDF, a captioned video or a link.
 
+## Contents
+
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [Documentation](#documentation)
+- [Good to know](#good-to-know)
+- [Privacy and terms](#privacy-and-terms)
+- [License](#license)
+
 ## What it does
 
 - **Records from the browser or a desktop app.** Whole screen, one window or a dragged area, with optional narration.
@@ -55,6 +64,10 @@ Open <http://localhost:8080> and create the first account, which becomes the adm
 - **Speed.** On a GTX 1660 Ti, expect about 10 to 15 seconds per step plus about a minute of writing. A newer GPU is much faster.
 - **Check before you share.** The models are good, not perfect. Read the guide through, and look for private details in the screenshots.
 - **Unsigned apps.** The installers aren't signed with paid certificates yet, so Windows and macOS show a warning the first time. [What to do](docs/desktop.md#first-launch).
+
+## Privacy and terms
+
+Recordings stay on hardware you choose, with no telemetry and no cloud AI. Every installation shows its [privacy policy](PRIVACY.md) at `/privacy` and its [terms of use](TERMS.md) at `/terms`. They describe how the software works by default. If you run Showhow for other people, you are the operator: check that they fit your setup and local law, and edit those two files before building if they don't.
 
 ## License
 

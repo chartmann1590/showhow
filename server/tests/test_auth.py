@@ -6,7 +6,8 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from showhow import auth
+from showhow import auth, db
+from showhow.config import config
 
 ISSUER = "https://sso.example.com"
 
@@ -69,20 +70,25 @@ class Provider:
 
     def __init__(self, monkeypatch):
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        self.claims, self.sign_with, self.posted = {}, self.key, None
+        self.claims, self.sign_with, self.posted, self.kid = {}, self.key, None, "k1"
         meta = {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/authorize", "token_endpoint": ISSUER + "/token",
                 "jwks_uri": ISSUER + "/jwks", "id_token_signing_alg_values_supported": ["RS256"]}
         monkeypatch.setattr(auth, "discover", lambda issuer: meta)
         monkeypatch.setattr(auth.httpx, "post", self.token)
-        public = self.key.public_key()
-        monkeypatch.setattr(jwt.PyJWKClient, "get_signing_key_from_jwt", lambda s, t: type("K", (), {"key": public}))
+        jwk = jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key(), as_dict=True)
+        self.jwks = {"keys": [{**jwk, "kid": "enc", "use": "enc"}, {**jwk, "kid": "k1", "use": "sig", "alg": "RS256"}]}
+        monkeypatch.setattr(auth.httpx, "get", self.keys)
+
+    def keys(self, url, **_):
+        assert url == ISSUER + "/jwks"
+        return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: self.jwks})()
 
     def token(self, url, data, **_):
         self.posted = data
         now = int(time.time())
         claims = {"iss": ISSUER, "aud": "client", "sub": "u1", "iat": now, "exp": now + 60, "email": "new@example.com",
                   "email_verified": True, "name": "New Person", "nonce": self.nonce, **self.claims}
-        body = {"id_token": jwt.encode(claims, self.sign_with, algorithm="RS256"), "access_token": "x"}
+        body = {"id_token": jwt.encode(claims, self.sign_with, algorithm="RS256", headers={"kid": self.kid}), "access_token": "x"}
         return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: json.loads(json.dumps(body))})()
 
     def sign_in(self, client, next="/", state=None):
@@ -127,6 +133,12 @@ def test_sso_rejects_a_forged_signature_and_state(sso, new_client):
     assert sso.sign_in(c).headers["location"].startswith("/login?error=")
 
 
+def test_sso_rejects_unknown_and_encryption_keys(sso, new_client):
+    c = new_client()
+    for sso.kid in ("other", "enc"):
+        assert sso.sign_in(c).headers["location"].startswith("/login?error=")
+
+
 def test_sso_links_an_existing_account_only_when_verified(sso, new_client):
     sso.claims = {"email": "admin@example.com", "email_verified": False}
     c = new_client()
@@ -138,3 +150,16 @@ def test_sso_links_an_existing_account_only_when_verified(sso, new_client):
 
 def test_passwords_cannot_be_turned_off_before_sso_works(admin):
     assert admin.put("/api/admin/access", json={"password_login": False}).status_code == 400
+
+
+def test_people_can_delete_themselves_and_everything_they_made(admin, member, ready):
+    assert (config.rec_dir / ready).is_dir()
+    assert member.delete("/api/me").status_code == 200
+    assert member.get("/api/session").json()["user"] is None
+    assert not (config.rec_dir / ready).exists()
+    assert not db.one("SELECT 1 FROM recordings") and len(admin.get("/api/admin/users").json()) == 1
+
+
+def test_the_only_admin_cannot_delete_themselves(admin):
+    assert admin.delete("/api/me").status_code == 409
+    assert admin.get("/api/session").json()["user"]

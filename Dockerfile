@@ -3,6 +3,7 @@ WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
+COPY PRIVACY.md TERMS.md /
 RUN npm run build
 
 FROM python:3.13-slim-trixie

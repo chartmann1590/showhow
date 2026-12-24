@@ -5,6 +5,7 @@ import { ago, api, type Notice, type Session } from './api'
 import { Connect } from './pages/connect'
 import { Download } from './pages/download'
 import { Guide } from './pages/guide'
+import { LegalLinks, Privacy, Terms } from './pages/legal'
 import { Library } from './pages/library'
 import { Login } from './pages/login'
 import { Record } from './pages/record'
@@ -16,6 +17,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/s/:token" element={<Shared />} />
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/terms" element={<Terms />} />
       <Route path="*" element={<Private />} />
     </Routes>
   )
@@ -82,6 +85,7 @@ function Shell() {
         </div>
       </header>
       <main id="main"><Outlet /></main>
+      <LegalLinks />
     </>
   )
 }

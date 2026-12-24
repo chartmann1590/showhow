@@ -1,5 +1,7 @@
 # How it works
 
+**Contents:** [The pipeline](#the-pipeline) · [Data](#data) · [Security](#security)
+
 ```mermaid
 flowchart LR
   B[Browser recorder] -->|chunks| S

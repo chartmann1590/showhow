@@ -1,5 +1,7 @@
 # API
 
+**Contents:** [Get a token](#get-a-token) · [Make a guide from a video](#make-a-guide-from-a-video) · [Files](#files)
+
 The web and desktop apps use the same JSON API, under `/api`. The full schema is at `/api/openapi.json` on your server.
 
 ## Get a token
