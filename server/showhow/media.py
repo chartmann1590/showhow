@@ -222,10 +222,15 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
             now = np.abs(cur - prev) > 16
             n = int(now.sum())
             quiet = quiet + 1 if n / now.size < STILL else 0
+            travelling = False
             if 5 <= n <= POINTER_MAX:
-                if moves is not None and (len(moves) < 400 or i % 5 == 0):
-                    spots = pointer.blobs(now)
-                    if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
+                ys, xs = np.where(now)
+                # Letters being typed also change a few pixels, but in one place.
+                apart = np.ptp(xs) > 8 or np.ptp(ys) > 8
+                spots = pointer.blobs(now) if apart else []
+                if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
+                    travelling = True
+                    if moves is not None and (len(moves) < 400 or i % 5 == 0):
                         moves.append((i - 1, [(b[0] / W, b[1] / H, b[2] / W, b[3] / H) for b in spots]))
                 fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
                 left = bool(pos) and bool(now[_around(pos)].any())
@@ -249,7 +254,8 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 start = None
             if start is not None:
                 jumps.append((i - 1, n))
-            if start is not None and (quiet >= 4 or t - start > 12):
+            # A blinking caret can keep the screen from settling, but setting off with the pointer ends an action.
+            if start is not None and (quiet >= 4 or t - start > 12 or (travelling and t - start >= 0.75)):
                 ys, xs = np.where(mask)
                 x0, x1 = np.percentile(xs, [2, 98])
                 y0, y1 = np.percentile(ys, [2, 98])

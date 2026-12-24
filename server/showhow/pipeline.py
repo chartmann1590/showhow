@@ -1,5 +1,6 @@
 """Turns an uploaded recording into a guide. One job at a time, resumable after a restart."""
 import json
+import re
 import secrets
 import shutil
 import threading
@@ -7,6 +8,7 @@ import time
 import traceback
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import ai, db, media, notify
@@ -90,7 +92,20 @@ class Progress:
 SHEET_W, PANEL_H = 1024, 408
 
 
-def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None) -> Image.Image:
+def _changed(b: Image.Image, a: Image.Image) -> list[float] | None:
+    """The part of the screen that differs between two pictures, as fractions, or None when that is nothing."""
+    cell = 8
+    w, h = b.width // cell * cell, b.height // cell * cell
+    x, y = (np.asarray(im.convert("L").crop((0, 0, w, h)), np.int16) for im in (b, a))
+    diff = (np.abs(x - y) > 20).reshape(h // cell, cell, w // cell, cell).sum((1, 3)) >= 4
+    ys, xs = np.where(diff)
+    if not len(xs):
+        return None
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    return [x0 * cell / b.width, y0 * cell / b.height, (x1 - x0) * cell / b.width, (y1 - y0) * cell / b.height]
+
+
+def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outline: bool = False) -> Image.Image:
     """Cut a region out at full resolution, with some surroundings, sized for half the sheet."""
     w, h = SHEET_W // 2 - 4, PANEL_H
     cx, cy = (box[0] + box[2] / 2) * im.width, (box[1] + box[3] / 2) * im.height
@@ -99,6 +114,11 @@ def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None) -> Im
     cw, ch = min(im.width, w * scale), min(im.height, h * scale)
     x, y = min(max(0, cx - cw / 2), im.width - cw), min(max(0, cy - ch / 2), im.height - ch)
     part = im.crop((int(x), int(y), int(x + cw), int(y + ch)))
+    if outline:
+        pad = 5 * scale
+        ImageDraw.Draw(part).rectangle(
+            [box[0] * im.width - x - pad, box[1] * im.height - y - pad, (box[0] + box[2]) * im.width - x + pad,
+             (box[1] + box[3]) * im.height - y + pad], outline=(0, 110, 255), width=max(2, int(2 * scale)))
     if ring:
         d = ImageDraw.Draw(part)
         rx, ry, r = ring[0] * im.width - x, ring[1] * im.height - y, 24 * scale
@@ -120,13 +140,14 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
     font = ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 17)
     click = m.x is not None
     spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
-    changed = m.box if m.box and m.box[2] * m.box[3] < 0.6 else spot
+    exact = _changed(b, a) if b.size == a.size else None
+    changed = next((c for c in (exact, m.box) if c and c[2] * c[3] < 0.6), spot)
     top = PANEL_H + 24
     d.text((6, 1), "BEFORE (close-up)", (190, 20, 0), font)
     d.text((SHEET_W // 2 + 10, 1), "AFTER (close-up)", (0, 90, 160), font)
     d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(_closeup(b, spot, (m.x, m.y) if click else None), (0, 24))
-    sheet.paste(_closeup(a, changed), (SHEET_W // 2 + 4, 24))
+    sheet.paste(_closeup(a, changed, outline=changed is exact), (SHEET_W // 2 + 4, 24))
     sheet.paste(full, (0, top + 24))
     sheet.save(dst, quality=92)
     return dst
@@ -138,7 +159,7 @@ def _hint(m: media.Moment) -> str:
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
         return f"the user {verb} the control inside the red circle in the BEFORE close-up."
     if m.kind == "typing":
-        return "the user typed on the keyboard."
+        return "the user typed on the keyboard. Copy the new text in the blue outline letter by letter."
     if m.kind == "shortcut":
         return f"the user pressed {m.keys}."
     if m.x is not None:
@@ -277,7 +298,7 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if not ids:
             continue
         group = [by_n[i] for i in ids]
-        if not all(_same_action(a["m"], b["m"]) for a, b in zip(group, group[1:], strict=False)):
+        if not all(_same_action(a["m"], b["m"]) or _from_menu(a, b) for a, b in zip(group, group[1:], strict=False)):
             continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
         out.append(_step(w, group))
@@ -294,18 +315,35 @@ def _same_action(a: media.Moment, b: media.Moment) -> bool:
     return typed or b.t - a.end < 2.0
 
 
+def _from_menu(a: dict, b: dict) -> bool:
+    """Opening a menu and choosing from it reads best as one step."""
+    opened = re.search(r"\b(menu|submenu|drop-?down)\b", f"{a['what_changed']} {a['title']}".lower())
+    return bool(opened) and b["m"].x is not None and b["m"].t - a["m"].end < 8
+
+
+def _title(text: str, notes: list[dict]) -> str:
+    """Sentence case, keeping names that appear on screen. The writer drifts into Title Case on long guides."""
+    words = text.strip().rstrip(".").split()
+    if len(words) < 3 or any(w[0].islower() and len(w) > 3 for w in words):
+        return " ".join(words)
+    names = set(re.findall(r"\w+", " ".join(f"{n['control']} {n['app']}" for n in notes)))
+    return " ".join(w if i == 0 or not w.istitle() or w.strip(".,:") in names else w.lower() for i, w in enumerate(words))
+
+
 def _step(w: dict, notes: list[dict]) -> dict:
     ms = [n["m"] for n in notes]
     clicks = [m for m in ms if m.x is not None]
     # A click is clearest just before it lands; typing and other changes are clearest once finished.
     lead = clicks[0] if clicks and ms[-1].x is not None else ms[-1]
+    if len(notes) > 1 and _from_menu(notes[-2], notes[-1]):
+        lead = ms[-1]  # the open menu, with the chosen item marked
     # A small change after a pointer move is usually typing into the field that was clicked.
     typed = lead.kind == "change" and lead.end - lead.t > 1.2
     click = lead.x is not None and not typed
     # After typing, still point at the field that was clicked.
     at = lead if click else clicks[-1] if clicks else None
     box = lead.box if not at and lead.box and lead.box[2] * lead.box[3] < 0.35 else None
-    return {"id": secrets.token_hex(4), "title": w["title"].strip().rstrip("."), "instruction": w["instruction"].strip(),
+    return {"id": secrets.token_hex(4), "title": _title(w["title"], notes), "instruction": w["instruction"].strip(),
             "result": w["result"].strip(), "tip": w["tip"].strip(), "caption": (w["caption"] or w["title"]).strip().rstrip("."),
             "start": round(ms[0].t, 2), "end": round(ms[-1].end, 2), "shot_t": round(lead.before if click else lead.after, 2),
             "marker": [round(at.x, 4), round(at.y, 4)] if at else None,

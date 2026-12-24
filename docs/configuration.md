@@ -15,7 +15,7 @@ Settings are environment variables, read from `/etc/showhow/showhow.env` or `.en
 | `SHOWHOW_TEXT_MODEL` | `qwen3:8b` | Writes the guide |
 | `SHOWHOW_WHISPER_URL` | | whisper.cpp server for narration. Empty turns narration off. |
 | `SHOWHOW_MAX_UPLOAD_MB` | `4096` | Largest recording |
-| `SHOWHOW_MAX_STEPS` | `40` | Most moments examined per recording |
+| `SHOWHOW_MAX_STEPS` | `250` | Most moments examined per recording. Beyond it, the smallest changes are left out |
 | `SHOWHOW_SESSION_DAYS` | `30` | How long a browser stays signed in |
 | `SHOWHOW_DOWNLOADS_URL` | GitHub releases | Where to send people when no installers are hosted |
 | `SHOWHOW_PUSH_CONTACT` | public URL | Contact given to push services, `https:` or `mailto:` |

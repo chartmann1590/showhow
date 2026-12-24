@@ -3,6 +3,7 @@ import json
 import zipfile
 
 import pytest
+from PIL import Image
 
 from showhow import db, media, pipeline
 from showhow.config import config
@@ -147,9 +148,10 @@ def test_downloads_list_the_newest_installers(admin, new_client):
 
 
 def test_separate_clicks_are_never_merged_into_one_step():
-    def note(n, t, kind="click"):
+    def note(n, t, kind="click", changed=""):
         m = media.Moment(t, t + 0.5, kind, x=0.5, y=0.5, before=t - 0.3, after=t + 0.7)
-        return {"n": n, "title": f"Step {n}", "instruction": f"Do {n}", "m": m}
+        return {"n": n, "title": f"Step {n}", "instruction": f"Do {n}", "m": m,
+                "control": "File", "app": "Writer", "what_changed": changed}
 
     def written(*ids):
         return {"from": list(ids), "title": "All of it", "instruction": "Everything", "result": "", "tip": "", "caption": ""}
@@ -160,6 +162,29 @@ def test_separate_clicks_are_never_merged_into_one_step():
     assert [s["title"] for s in typing] == ["All of it"]
     chosen = pipeline._assemble([written(1, 2)], [note(1, 3), note(2, 4.6)])
     assert len(chosen) == 1
+    menu = pipeline._assemble([written(1, 2)], [note(1, 3, changed="Opened the File menu."), note(2, 7)])
+    assert len(menu) == 1 and menu[0]["shot_t"] == 6.7  # the open menu, not the closed one
+
+
+def test_titles_are_sentence_case_but_keep_names_from_the_screen():
+    notes = [{"control": "Slide menu", "app": "LibreOffice Impress"}]
+    assert pipeline._title("Open The Slide Menu.", notes) == "Open the Slide menu"
+    assert pipeline._title("Open Slide Sorter Quickly", notes) == "Open Slide sorter quickly"
+    assert pipeline._title("Save As PDF Now", notes) == "Save as PDF now"
+
+
+def test_the_exact_change_is_outlined_for_the_model(tmp_path):
+    before = Image.new("RGB", (1280, 720), "white")
+    after = before.copy()
+    assert pipeline._changed(before, after) is None
+    after.paste("black", (640, 360, 660, 380))
+    x, y, w, h = pipeline._changed(before, after)
+    assert 0.49 < x <= 0.5 and 0.49 < y <= 0.5 and w < 0.03 and h < 0.05
+    before.save(tmp_path / "b.png")
+    after.save(tmp_path / "a.png")
+    sheet = pipeline._sheet(tmp_path / "b.png", tmp_path / "a.png", media.Moment(1, 1, "click", x=0.6, y=0.5), tmp_path / "s.jpg")
+    assert sum(b > 200 and r < 60 for r, _, b in Image.open(sheet).get_flattened_data()) > 50
+
 
 
 def test_only_small_unnarrated_changes_can_be_dropped():

@@ -5,7 +5,7 @@ only the pointer moves, two small spots change: where it was and where it is. Th
 both, on top of whatever is behind it. Those pictures are then searched for in the moments that matter.
 """
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +19,7 @@ class Sprite:
     pixels: np.ndarray
     mask: np.ndarray
     votes: int = 1
+    spectra: dict = field(default_factory=dict, repr=False)
 
     @property
     def tip(self) -> tuple[float, float]:
@@ -139,20 +140,34 @@ def learn(video: Path, fps: int, moves: list[tuple[int, list[tuple[float, float,
     return sorted((k for k in kept if k.votes >= 3), key=lambda k: -k.votes)[:5]
 
 
+def _fast(n: int) -> int:
+    """The next size that a Fourier transform handles quickly."""
+    while True:
+        m = n
+        for f in (2, 3, 5):
+            while m % f == 0:
+                m //= f
+        if m == 1:
+            return n
+        n += 1
+
+
 def locate(frame: np.ndarray, sprites: list[Sprite]) -> tuple[float, float] | None:
     """Pointer position as fractions of the frame, or None when it isn't clearly there."""
     h, w = frame.shape
-    shape = (h + SIZE, w + SIZE)
+    shape = (_fast(h + SIZE), _fast(w + SIZE))
     img = frame.astype(np.float32)
     f1, f2 = np.fft.rfft2(img, shape), np.fft.rfft2(img * img, shape)
     best = None
     for s in sprites:
         sh, sw = s.mask.shape
-        m = s.mask.astype(np.float32)
-        t = s.pixels * m
-        area = m.sum()
+        t = s.pixels * s.mask.astype(np.float32)
+        area = float(s.mask.sum())
+        if shape not in s.spectra:
+            s.spectra[shape] = (np.conj(np.fft.rfft2(s.mask.astype(np.float32), shape)), np.conj(np.fft.rfft2(t, shape)))
+        fm, ft = s.spectra[shape]
         # Mean squared difference under the mask at every position, through the frequency domain.
-        ssd = np.fft.irfft2(f2 * np.conj(np.fft.rfft2(m, shape)) - 2 * f1 * np.conj(np.fft.rfft2(t, shape)), shape)
+        ssd = np.fft.irfft2(f2 * fm - 2 * f1 * ft, shape)
         err = (ssd[:h - sh + 1, :w - sw + 1] + float((t * t).sum())) / area
         y, x = np.unravel_index(int(err.argmin()), err.shape)
         low = float(err[y, x])

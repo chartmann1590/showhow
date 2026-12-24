@@ -72,15 +72,18 @@ LOOK = {"type": "object", "required": ["app", "control", "what_changed", "title"
     "useful": {"type": "boolean"}}}
 
 LOOK_SYSTEM = """You watch a screen recording and document one action the user took, for a step-by-step guide.
-You get one picture with three panels: a close-up just before the action, a close-up of what changed just after it,
-and the whole screen after it.
+You get one picture with three panels: a close-up just before the action, a close-up of what changed just after it
+(the exact change is outlined in blue when it is small), and the whole screen after it.
 - app: the name of the application or website in use, as shown on screen. Not a page or a button.
 - control: the exact label of the button, menu, field, tab or icon the user used, copied from the screen.
-- what_changed: what is visibly different afterwards. Read real text from the screen.
+  When nothing is right under the red circle, it is the control on that row that changed, such as a box now ticked.
+- what_changed: what is visibly different afterwards, comparing the close-ups. Read real text from the screen.
+  Say "opened the ... menu" when a menu or list of choices opened. A dialog that is gone was closed.
 - title: a short instruction of 3 to 8 words that starts with a verb, for example "Open the Insert tab".
 - instruction: one or two sentences telling the reader exactly what to do and what they will see. Quote the label.
 - useful: false only if nothing meaningful happened (loading, stray pointer movement, a notification).
-Do not mention the panels, close-ups or the red circle. Only describe what you can see. Never guess names, values or reasons.
+Do not mention the panels, close-ups, the blue outline or the red circle. Only describe what you can see.
+Never guess names, values or reasons.
 Never write out passwords or secret keys."""
 
 
@@ -121,10 +124,12 @@ REFINE = {"type": "object", "required": ["steps"], "properties": {"steps": {"typ
 REFINE_SYSTEM = """You turn raw notes from a screen recording into the final steps of a standard operating procedure.
 Go through the notes in order and write the steps.
 - from: the note numbers a step covers. Combine neighbouring notes only when they are the same action, for example
-  clicking into a field and typing in it, or two notes about one typing session. Every note number appears exactly once.
+  clicking into a field and typing in it, or two notes about one typing session. Opening a menu and choosing from it is
+  also one step, for example "In the **File** menu, click **Export**." Every note number appears exactly once.
 - title: starts with a verb, 3 to 8 words, in sentence case like "Open the invoices page", no full stop.
+  Say what is achieved ("Add a new slide"), and never give two steps the same title.
 - instruction: 1 to 3 clear sentences in the second person. Put the exact names of buttons, menus and fields in **bold**.
-- result: one sentence on what the reader should see afterwards. Empty string if it adds nothing.
+- result: one sentence on what the notes say changed. Empty string if it adds nothing. Never predict what might happen.
 - tip: a genuinely helpful warning or shortcut that the notes or narration support. Usually an empty string.
 - caption: at most 14 words describing what is happening on screen now, for example "Opening the Insert tab to add a chart".
 Use only facts in the notes. Never invent labels, values or steps. Do not mention notes, images or the recording."""
@@ -141,7 +146,10 @@ def _notes(items: list[dict]) -> str:
 
 
 def overview(items: list[dict], narration: str) -> dict:
-    text = "Notes:\n" + "\n".join(f"{n['n']}. [{n['app']}] {n['title']}: {n['instruction'][:160]}" for n in items)
+    # Everything must fit the model's memory, or the start of a long recording is silently forgotten.
+    room = max(0, min(160, 14000 // len(items) - 70))
+    text = "Notes:\n" + "\n".join(f"{n['n']}. [{n['app']}] {n['title']}" + (f": {n['instruction'][:room]}" if room > 30 else "")
+                                  for n in items)
     if narration:
         text += f"\n\nWhat the user said while recording:\n{narration[:3000]}"
     return _chat(config.text_model, [{"role": "system", "content": OVERVIEW_SYSTEM},
