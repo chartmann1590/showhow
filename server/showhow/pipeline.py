@@ -177,7 +177,7 @@ def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | N
         return
     shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
     later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
-    lines = ocr.typed(shots, _changed, later)
+    lines = ocr.typed(shots, _changed, later, (m.after - m.before) / max(1, len(shots) - 1))
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
 

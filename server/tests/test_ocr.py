@@ -48,6 +48,23 @@ def test_letters_behind_the_pointer_are_read_later(tmp_path):
     assert ocr.entries(ocr.typed(shots, pipeline._changed, later), 75) == [["Electricity", "352"]]
 
 
+def test_text_that_appears_all_at_once_is_not_typing(tmp_path):
+    song = [(60, 160 + 34 * n, line) for n, line in enumerate((
+        "Morning breaks above the river", "Every garden wakes again", "Quiet voices join together",
+        "Golden fields receive the rain", "Children gather near the window"))]
+    shots = [screen(tmp_path / "0.png"), screen(tmp_path / "1.png", *song), screen(tmp_path / "2.png", *song)]
+    small = lambda a, b, light=False: [[*p[:2], p[2] * 0.1, p[3]] if light else p for p in pipeline._changed(a, b)]  # noqa: E731
+    assert ocr.typed(shots, small) == []
+    slowly = [screen(tmp_path / f"s{n}.png", *song[:n]) for n in range(6)]
+    assert len(ocr.typed(slowly, small, pace=3)) == 5
+
+
+def test_small_words_are_kept(tmp_path):
+    text = "Hire a photographer for the spring event"
+    shots = [screen(tmp_path / f"{n}.png", (40, 160, text[:n * 10])) for n in range(5)]
+    assert ocr.entries(ocr.typed(shots, pipeline._changed)) == [[text]]
+
+
 def test_a_dialog_is_not_typing(tmp_path):
     shots = [screen(tmp_path / "0.png"), screen(tmp_path / "1.png", box=(300, 200, 900, 560))]
     assert ocr.typed(shots, pipeline._changed) == []

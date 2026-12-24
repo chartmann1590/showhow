@@ -96,6 +96,12 @@ def _fresh(before: Image.Image, after: Image.Image, parts: list) -> list[Word]:
                 (_alike(there.text, k.text) or len(k.text) < 4):
             continue
         out.append(k)
+    # Small words are easily taken for something that was there. Between two new ones on a line, they are new as well.
+    for k in new:
+        if k not in out:
+            beside = [o for o in out if abs(o.y + o.h / 2 - k.y - k.h / 2) < 0.6 * max(o.h, k.h)]
+            if any(o.x < k.x for o in beside) and any(o.x > k.x for o in beside):
+                out.append(k)
     return out
 
 
@@ -125,12 +131,12 @@ def _complete(kept: list[Word], start: Image.Image, later: Image.Image, changed)
     return kept + extra
 
 
-def typed(frames: list[Path], changed, later: Path | None = None) -> list[list[Word]]:
+def typed(frames: list[Path], changed, later: Path | None = None, pace: float = 0.5) -> list[list[Word]]:
     """The text that was typed while these frames were recorded, as lines of words in the order they appeared.
 
     `changed(a, b)` lists the parts of the screen that differ, as fractions. A large change is a page, a menu or a
     dialog. It ends one stretch of typing, and the text that comes with it doesn't count. `later` is a picture from
-    just before the next action.
+    just before the next action. There are `pace` seconds between the frames.
     """
     if not available or len(frames) < 2:
         return []
@@ -166,6 +172,9 @@ def typed(frames: list[Path], changed, later: Path | None = None) -> list[list[W
             kept = _complete(kept, ims[_calm(size)], after, changed)
     # A formula bar shows what is typed in the cell below it.
     kept = [k for k in kept if not any(o is not k and o.y > k.y + k.h and _alike(o.text, k.text) for o in kept)]
+    active = [n for n, share in enumerate(size) if n >= _calm(size) and share > 0.1 * max(size[_calm(size):])]
+    if active and sum(len(k.text) for k in kept) > max(40, 25 * pace * (active[-1] - active[0] + 2)):
+        return []  # nobody types that fast: it was opened, chosen or pasted
     lines: list[list[Word]] = []
     for k in sorted(kept, key=lambda k: (k.first, k.y, k.x)):
         line = next((ln for ln in lines if abs(ln[0].y + ln[0].h / 2 - k.y - k.h / 2) < 0.7 * max(ln[0].h, k.h)), None)
@@ -179,7 +188,13 @@ def typed(frames: list[Path], changed, later: Path | None = None) -> list[list[W
 
 def entries(lines: list[list[Word]], sure: float = 0) -> list[list[str]]:
     """Per line, the separate things typed. Words close together belong together, words far apart are other fields."""
-    lines = [[k for k in ln if k.sure >= sure and (len(k.text) > 2 or k.text.isdigit() and len(k.text) > 1)] for ln in lines]
+    def near(a: Word, b: Word) -> bool:
+        return max(a.x, b.x) - min(a.x + a.w, b.x + b.w) < 1.1 * max(a.h, b.h)
+
+    # Specks look like one or two letters. Real short words have others beside them.
+    lines = [[k for k in ln if k.sure >= sure and (len(k.text) > 2 or k.text.isdigit() and len(k.text) > 1
+                                                   or any(len(o.text) > 2 and near(o, k) for o in ln if o is not k))]
+             for ln in lines]
     lines = [ln for ln in lines if ln]
     out = []
     for ln in lines:
