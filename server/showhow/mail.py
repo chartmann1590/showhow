@@ -91,6 +91,10 @@ def notify(user_id: int, kind: str, title: str, body: str, rec_id: str | None) -
             html, text = render("Your guide is ready", f"Hi {name}, we turned your recording into a step-by-step guide.",
                                 rec["title"], facts, "Open the guide", url)
             deliver(user["email"], f"Ready: {rec['title']}", html, text)
+        elif kind == "storage":
+            html, text = render(title, f"Hi {name}, this is about the server that runs Showhow.", "", body,
+                                "Open storage settings", f"{config.public_url}/settings#storage")
+            deliver(user["email"], title, html, text)
         else:
             html, text = render(title, f"Hi {name}, we couldn't finish one of your guides.", rec["title"] if rec else "",
                                 body.removeprefix(f"{rec['title']}: ") if rec else body, "See what happened", url)

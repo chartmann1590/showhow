@@ -46,6 +46,10 @@ Large PDFs are made in the background and the browser asks until they are ready,
 
 `showhow.db` holds accounts, sessions, guides and settings. Each recording has a folder with the MP4s, captions and `shots/`. Highlights are stored as positions and drawn on top, so they can be removed. Saves carry a revision number, so two open tabs can't overwrite each other.
 
+## Storage
+
+`storage.py` runs beside the pipeline. It frees space, sends alerts and copies guides through `drive.py`. The table `backups` holds the ID, checksum and size of each file in Google Drive, and `away=1` marks videos that are only there. Those are played by passing the browser's range requests on to Google, and brought back when editing needs them. See [Storage and backups](storage.md).
+
 ## Security
 
 - Passwords are hashed with Argon2id. Session tokens are random and stored only as hashes, in `HttpOnly`, `SameSite=Lax`, `Secure` cookies.

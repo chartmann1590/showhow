@@ -31,6 +31,7 @@ Only you can open them in the app, unless you create a share link. Anyone with t
 
 - **Push notifications** pass through your browser maker's push service, such as Google, Mozilla, Apple or Microsoft. The contents are encrypted.
 - **Email notifications** are off until you turn them on. They pass through the operator's Google account and contain your name, email address, the guide's title, its length and a link. If a guide fails, they say why. They never include screenshots or steps.
+- **Google Drive**: the operator can keep copies of all guides, including videos, transcripts and account names and emails, in their own Google Drive. When the server runs short of space, older videos may be kept only there. The script Showhow uses can't see other files in that account. Google handles the copies under its own policies.
 - **Single sign-on** shares your name, email and ID from your provider with this server.
 - **YouTube links**: if you paste one, this server downloads that video from YouTube, which sees the server's address and which video was requested, but not who you are. The operator can turn this off.
 - **Hosting services** the operator uses, such as Cloudflare, handle traffic on its way to the server under their own policies.
@@ -41,12 +42,12 @@ Showhow uses one cookie to keep you signed in and, for up to ten minutes, a seco
 
 ## How long it is kept
 
-- Recordings and guides stay until you delete them. Deleting removes the files right away.
+- Recordings and guides stay until you delete them. Deleting removes the files from the server right away. A copy in Google Drive goes to its trash, usually within minutes, and Google empties that after 30 days.
 - Unfinished uploads are removed after about two days.
 - Notifications are removed after about 60 days, and expired sign-ins are cleaned up.
 - **Settings → You → Delete account** removes your account, recordings and guides.
 
-Copies may remain in the operator's backups until those expire.
+Copies may remain in the operator's backups until those expire. Daily database copies in Google Drive are kept for about two weeks, then spend up to 30 days in its trash.
 
 ## Your choices
 

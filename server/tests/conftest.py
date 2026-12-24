@@ -3,7 +3,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from showhow import ai, auth, db, pipeline
+from showhow import ai, auth, db, pipeline, storage
 from showhow.config import config
 
 ADMIN = {"email": "admin@example.com", "name": "Ada", "password": "correct horse battery"}
@@ -17,6 +17,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "extra_origins", [])
     monkeypatch.setattr(config, "whisper_url", "")
     monkeypatch.setattr(pipeline, "start", lambda: type("T", (), {"join": lambda *a, **k: None})())
+    monkeypatch.setattr(storage, "start", lambda: None)
     for limiter in (auth.login_ip, auth.login_account, auth.pairing):
         limiter.hits.clear()
     auth._discovery.clear()

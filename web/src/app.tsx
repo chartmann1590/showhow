@@ -108,7 +108,7 @@ function Bells() {
       {!items.length && <p className="menu-empty">You'll hear here when a guide is ready.</p>}
       <div className="notices">
         {items.map((n) => (
-          <Link key={n.id} to={n.recording_id ? `/r/${n.recording_id}` : '/'} className={n.read ? 'notice' : 'notice new'} onClick={() => { if (!n.read) api('/notifications/read', { method: 'POST' }).then(load) }}>
+          <Link key={n.id} to={n.recording_id ? `/r/${n.recording_id}` : n.kind === 'storage' ? '/settings#storage' : '/'} className={n.read ? 'notice' : 'notice new'} onClick={() => { if (!n.read) api('/notifications/read', { method: 'POST' }).then(load) }}>
             <b>{n.title}</b><span>{n.body}</span><small>{ago(n.created)}</small>
           </Link>
         ))}

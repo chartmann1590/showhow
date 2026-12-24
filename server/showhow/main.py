@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import __version__, api, auth, db, mail, notify, pipeline
+from . import __version__, api, auth, db, drive, mail, notify, pipeline, storage
 from .config import config
 
 
@@ -13,7 +13,9 @@ from .config import config
 async def lifespan(_: FastAPI):
     db.init()
     worker = pipeline.start()
+    storage.start()
     yield
+    storage.stop()
     pipeline.stop()
     worker.join(timeout=2)
 
@@ -24,6 +26,13 @@ app.include_router(auth.router)
 app.include_router(api.router)
 app.include_router(notify.router)
 app.include_router(mail.router)
+app.include_router(storage.router)
+
+
+@app.exception_handler(drive.DriveError)
+def drive_trouble(_: Request, exc: drive.DriveError):
+    return JSONResponse({"detail": str(exc)}, 502)
+
 
 CSP = ("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "

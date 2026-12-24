@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, media, notify, ocr, youtube
+from . import ai, db, drive, media, notify, ocr, storage, youtube
 from .config import config
 from .light import relit
 from .pointer import blobs
@@ -62,7 +62,7 @@ def _loop() -> None:
             shutil.rmtree(folder(job["id"]), ignore_errors=True)
         except Exception as exc:
             traceback.print_exc()
-            known = isinstance(exc, (media.MediaError, ai.AIError))
+            known = isinstance(exc, (media.MediaError, ai.AIError, drive.DriveError))
             message = str(exc) if known else "Something went wrong while making this guide. Try again."
             db.update(job["id"], status="failed", error=message)
             notify.send(job["user_id"], "failed", "Your guide needs attention", f"{job['title']}: {message}", job["id"])
@@ -386,6 +386,11 @@ def process(job: dict) -> None:
 
     # 0. A video from a link.
     origin = json.loads(job["origin"]) if job.get("origin") else None
+    if not raw.exists():
+        storage.local(rec_id)
+    need = 2 * raw.stat().st_size if raw.exists() else 2 * video.stat().st_size if video.exists() else storage.GB
+    if not storage.make_room(need):
+        raise media.MediaError("There isn't enough free space on the server for this video. Try again when there is more.")
     if origin and not raw.exists() and not video.exists():
         step("fetching")
         origin |= youtube.fetch(origin["id"], path, lambda p: step("fetching", p))
@@ -524,6 +529,7 @@ def process(job: dict) -> None:
     rev = (db.one("SELECT rev FROM recordings WHERE id=?", rec_id) or {"rev": 0})["rev"] + 1
     db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, eta=None, error=warning, rev=rev, video_rev=rev)
     (path / "progress.jsonl").unlink(missing_ok=True)
+    storage.wake()
     print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
     if len(steps) > 40:  # a long PDF takes a while, so have it waiting
         from . import render
@@ -581,7 +587,7 @@ def take_shot(rec_id: str, step_id: str, t: float) -> str:
     dst = folder(rec_id) / "shots" / name
     dst.parent.mkdir(exist_ok=True)
     if not dst.exists():
-        media.frame(folder(rec_id) / "video.mp4", t, dst)
+        media.frame(storage.local(rec_id), t, dst)
     return name
 
 
@@ -788,7 +794,7 @@ def rerender(rec_id: str) -> None:
         try:
             doc, path = json.loads(rec["doc"]), folder(rec_id)
             info = {"width": rec["width"], "height": rec["height"], "duration": rec["duration"]}
-            media.captioned_video(path / "video.mp4", path / "captioned.mp4", doc, json.loads(rec["events"] or "[]"), info,
+            media.captioned_video(storage.local(rec_id), path / "captioned.mp4", doc, json.loads(rec["events"] or "[]"), info,
                                   lambda p: db.run("UPDATE recordings SET progress=? WHERE id=?", p, rec_id))
             db.run("UPDATE recordings SET stage='', progress=1, video_rev=? WHERE id=?", rec["rev"], rec_id)
         except Exception:
