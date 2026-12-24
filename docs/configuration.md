@@ -1,6 +1,6 @@
 # Configuration
 
-Settings are environment variables, read from `/etc/showhow/showhow.env` or `.env` with Docker. Restart after changing them. Sign-in options are set in the app under **Settings → Sign-in**.
+Settings are environment variables, read from `/etc/showhow/showhow.env` or `.env` with Docker. Restart after changing them. Sign-in options are set in the app under **Settings → Sign-in**, and [email](email.md) under **Settings → Email**.
 
 | Variable | Default | What it does |
 | --- | --- | --- |

@@ -53,6 +53,8 @@ def conn() -> sqlite3.Connection:
 
 def init() -> None:
     conn().executescript(SCHEMA)
+    if not any(c["name"] == "email_notify" for c in rows("PRAGMA table_info(users)")):  # added in 1.0.0
+        run("ALTER TABLE users ADD COLUMN email_notify INTEGER NOT NULL DEFAULT 0")
 
 
 def one(sql: str, *args) -> dict | None:

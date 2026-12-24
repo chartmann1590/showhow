@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import __version__, api, auth, db, notify, pipeline
+from . import __version__, api, auth, db, mail, notify, pipeline
 from .config import config
 
 
@@ -23,6 +23,7 @@ app = FastAPI(title="Showhow", version=__version__, lifespan=lifespan, docs_url=
 app.include_router(auth.router)
 app.include_router(api.router)
 app.include_router(notify.router)
+app.include_router(mail.router)
 
 CSP = ("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "

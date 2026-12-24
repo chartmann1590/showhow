@@ -124,7 +124,8 @@ def admin_user(user: dict = Depends(current_user)) -> dict:
 
 def public_user(u: dict) -> dict:
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"],
-            "has_password": bool(u["password_hash"]), "sso": bool(u["oidc_sub"]), "disabled": bool(u["disabled"])}
+            "has_password": bool(u["password_hash"]), "sso": bool(u["oidc_sub"]), "disabled": bool(u["disabled"]),
+            "email_notify": bool(u["email_notify"])}
 
 
 # ------------------------------------------------------------------- accounts
@@ -171,6 +172,7 @@ def session_info(request: Request):
     return {"user": user, "needs_setup": db.one("SELECT 1 FROM users LIMIT 1") is None,
             "allow_signup": bool(db.get_setting("allow_signup", False)),
             "password_login": bool(db.get_setting("password_login", True)) or not oidc["enabled"],
+            "email_available": bool((db.get_setting("email", {}) or {}).get("enabled")),
             "sso": {"name": oidc["name"]} if oidc["enabled"] else None}
 
 

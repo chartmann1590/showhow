@@ -1,4 +1,4 @@
-"""In-app notifications and Web Push."""
+"""In-app notifications, Web Push and email."""
 import base64
 import json
 import threading
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from pywebpush import WebPushException, webpush
 
-from . import db
+from . import db, mail
 from .auth import current_user
 from .config import config
 
@@ -42,6 +42,7 @@ def send(user_id: int, kind: str, title: str, body: str, rec_id: str | None = No
     payload = json.dumps({"title": title, "body": body, "tag": rec_id or f"n{cur.lastrowid}",
                           "url": f"/r/{rec_id}" if rec_id else "/"})
     threading.Thread(target=_push, args=(user_id, payload), daemon=True).start()
+    threading.Thread(target=mail.notify, args=(user_id, kind, title, body, rec_id), daemon=True).start()
 
 
 def _push(user_id: int, payload: str) -> int:

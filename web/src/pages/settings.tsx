@@ -1,4 +1,4 @@
-import { Laptop, MonitorDown, UserPlus } from 'lucide-react'
+import { Copy, Laptop, MonitorDown, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { ago, api, type User } from '../api'
@@ -10,14 +10,14 @@ const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Obj
 export function Settings() {
   useTitle('Settings')
   const user = useUser()
-  const tabs = ['You', 'Notifications', 'Devices', ...(user.role === 'admin' ? ['People', 'Sign-in', 'System'] : [])]
+  const tabs = ['You', 'Notifications', 'Devices', ...(user.role === 'admin' ? ['People', 'Sign-in', 'Email', 'System'] : [])]
   const [tab, setTab] = useState(() => tabs.find((t) => t.toLowerCase() === location.hash.slice(1)) ?? 'You')
   return (
     <div className="page settings">
       <h1>Settings</h1>
       <div className="settings-cols">
         <nav aria-label="Settings sections">{tabs.map((t) => <button key={t} type="button" aria-current={t === tab ? 'page' : undefined} onClick={() => { setTab(t); history.replaceState(null, '', `#${t.toLowerCase()}`) }}>{t}</button>)}</nav>
-        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, System: <System /> }[tab]}</section>
+        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, Email: <EmailSetup />, System: <System /> }[tab]}</section>
       </div>
     </div>
   )
@@ -60,6 +60,7 @@ function Notifications() {
   useEffect(() => { pushEnabled().then(setOn) }, [])
   const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches
   return (
+    <>
     <div className="card stack">
       <h2>Notifications on this device</h2>
       {!pushSupported() ? <p className="muted">{ios ? 'Add Showhow to your Home Screen from the Share menu, then open it from there to turn on notifications.' : 'This browser can\'t receive notifications.'}</p> : on === null ? <Spinner /> : (
@@ -73,6 +74,54 @@ function Notifications() {
         </>
       )}
     </div>
+    <EmailChoice />
+    </>
+  )
+}
+
+function EmailChoice() {
+  const user = useUser()
+  const { session, reload } = useSession()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const run = async (work: () => Promise<unknown>) => { setBusy(true); try { await work() } catch (e) { toast((e as Error).message, true) } setBusy(false) }
+  return (
+    <div className="card stack">
+      <h2>Email</h2>
+      {!session?.email_available ? <p className="muted">{user.role === 'admin' ? 'Connect a Google account under Settings, Email to let people turn this on.' : 'Email isn\'t set up on this server. Ask an admin to turn it on.'}</p> : (
+        <>
+          <Switch label="Email me when a guide is ready" hint={`Sent to ${user.email}`} checked={user.email_notify} disabled={busy} onChange={(on) => run(async () => { await api('/me/email-notifications', { method: 'PUT', json: { on } }); await reload() })} />
+          {user.email_notify && <div><button type="button" className="btn" disabled={busy} onClick={() => run(async () => { const r = await api<{ sent_to: string }>('/me/email-notifications/test', { method: 'POST' }); toast(`Test sent to ${r.sent_to}`) })}>{busy ? 'Sending' : 'Send a test'}</button></div>}
+        </>
+      )}
+    </div>
+  )
+}
+
+type Mail = { enabled: boolean; url: string; script: string }
+function EmailSetup() {
+  const { reload } = useSession()
+  const toast = useToast()
+  const [m, setM] = useState<Mail | null>(null)
+  useEffect(() => { api<Mail>('/admin/email').then(setM).catch((e) => toast(e.message, true)) }, [toast])
+  if (!m) return <Spinner />
+  return (
+    <form className="card stack" onSubmit={async (e) => {
+      e.preventDefault()
+      try { setM(await api<Mail>('/admin/email', { method: 'PUT', json: { enabled: m.enabled, url: m.url } })); await reload(); toast('Saved') } catch (x) { toast((x as Error).message, true) }
+    }}>
+      <h2>Email through Google</h2>
+      <p className="muted">A small script in your Google account sends the emails, so you don't need a mail server. They come from the account that owns the script.</p>
+      <ol className="setup">
+        <li>Copy the script. It contains a private key, so don't share it.<div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(m.script).then(() => toast('Script copied'), () => toast('Copying is blocked here. Open Showhow over HTTPS and try again.', true))}><Copy size={17} aria-hidden />Copy script</button></div></li>
+        <li>Open <a href="https://script.google.com/create" target="_blank" rel="noreferrer">a new Apps Script project</a>, replace everything in it with the script, and save.</li>
+        <li>Choose <b>Deploy</b>, <b>New deployment</b>, <b>Web app</b>. Set <b>Execute as</b> to <b>Me</b> and <b>Who has access</b> to <b>Anyone</b>, then approve access.</li>
+        <li>Paste the web app URL below.</li>
+      </ol>
+      <label>Web app URL<input value={m.url} onChange={(e) => setM({ ...m, url: e.target.value })} placeholder="https://script.google.com/macros/s/.../exec" autoComplete="off" /></label>
+      <Switch label="Let people turn on email notifications" hint="Each person chooses for themselves in Notifications" checked={m.enabled} onChange={(v) => setM({ ...m, enabled: v })} />
+      <div><button className="btn primary">Save</button></div>
+    </form>
   )
 }
 

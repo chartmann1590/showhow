@@ -13,7 +13,7 @@ Showhow is self-hosted software. Each installation is run by the person or organ
 | Where and when you click, that you typed, and shortcuts such as Ctrl+S. **Never which keys you type.** Desktop app only. | To find each step |
 | Transcripts, screenshots, captions and finished guides | These are the guides you asked for |
 | Signed-in browsers and devices, with when each was last used | So you can review them and sign them out |
-| Notifications, and a push address if you turn push on | To tell you when a guide is ready |
+| Notifications, a push address if you turn push on, and whether you want emails | To tell you when a guide is ready |
 
 The server's own log records requests, including IP addresses, for security and troubleshooting. The operator decides how long to keep it.
 
@@ -30,6 +30,7 @@ Only you can open them in the app, unless you create a share link. Anyone with t
 ## Other services
 
 - **Push notifications** pass through your browser maker's push service, such as Google, Mozilla, Apple or Microsoft. The contents are encrypted.
+- **Email notifications** are off until you turn them on. They pass through the operator's Google account and contain your name, email address, the guide's title, its length and a link. If a guide fails, they say why. They never include screenshots or steps.
 - **Single sign-on** shares your name, email and ID from your provider with this server.
 - **Hosting services** the operator uses, such as Cloudflare, handle traffic on its way to the server under their own policies.
 
