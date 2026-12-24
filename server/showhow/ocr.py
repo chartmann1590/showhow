@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from .light import relit
+
 available = shutil.which("tesseract") is not None
 MOST_FRAMES = 16
 
@@ -77,8 +79,12 @@ def _fresh(before: Image.Image, after: Image.Image, parts: list) -> list[Word]:
     box = (max(0, int(min(a[0] for a in areas)) - 70), max(0, int(min(a[1] for a in areas)) - 24),
            min(w, int(max(a[2] for a in areas)) + 70), min(h, int(max(a[3] for a in areas)) + 24))
     new = [k for k in words(after, box) if _touches(k, areas)]
-    old = words(before, box) if new else []
-    grey, out = np.asarray(before.convert("L"), np.float32), []
+    if not new:
+        return []
+    grey, now = (np.asarray(im.convert("L"), np.float32) for im in (before, after))
+    lit = relit(grey, now)
+    old, out = words(Image.fromarray(lit.clip(0, 255).astype(np.uint8)).convert("RGB") if lit is not grey else before, box), []
+    grey = lit
     for k in new:
         there = next((o for o in old if _same_place(o, k)), None)
         if there is None:
@@ -129,7 +135,7 @@ def typed(frames: list[Path], changed, later: Path | None = None) -> list[list[W
     if not available or len(frames) < 2:
         return []
     ims = [Image.open(f).convert("RGB") for f in frames]
-    size = [sum(p[2] * p[3] for p in changed(a, b)) for a, b in zip(ims, ims[1:], strict=False)]
+    size = [sum(p[2] * p[3] for p in changed(a, b, True)) for a, b in zip(ims, ims[1:], strict=False)]
     kept: list[Word] = []
 
     def add(k: Word, n: int) -> None:

@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import ai, db, media, notify, ocr, youtube
 from .config import config
+from .light import relit
 from .pointer import blobs
 
 _wake = threading.Event()
@@ -97,11 +98,16 @@ QUICK = 60  # guides with more moments than this are written by the faster model
 SHEET_W, PANEL_H = 1024, 408
 
 
-def _changed(b: Image.Image, a: Image.Image) -> list[list[float]]:
-    """The separate parts of the screen that differ between two pictures, as fractions, the largest first."""
+def _changed(b: Image.Image, a: Image.Image, light: bool = False) -> list[list[float]]:
+    """The separate parts of the screen that differ between two pictures, as fractions, the largest first.
+
+    Parts that only became darker or lighter don't count, unless `light` is set.
+    """
     cell = 8
     w, h = b.width // cell * cell, b.height // cell * cell
     x, y = (np.asarray(im.convert("L").crop((0, 0, w, h)), np.int16) for im in (b, a))
+    if not light:
+        x = relit(x, y)
     diff = (np.abs(x - y) > 20).reshape(h // cell, cell, w // cell, cell).sum((1, 3)) >= 4
     found = sorted(blobs(diff, 2), key=lambda s: -int(diff[s[1]:s[3], s[0]:s[2]].sum()))
     return [[x0 * cell / b.width, y0 * cell / b.height, (x1 - x0) * cell / b.width, (y1 - y0) * cell / b.height]

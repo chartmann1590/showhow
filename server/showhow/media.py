@@ -9,6 +9,7 @@ import numpy as np
 from PIL import ImageFont
 
 from . import pointer
+from .light import relit
 
 FONTS = Path(__file__).parent / "assets" / "fonts"
 SAFE = ["-protocol_whitelist", "file,pipe"]
@@ -282,6 +283,10 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 continue
             now = np.abs(cur - prev) > 16
             n = int(now.sum())
+            fading = n > 0.02 * now.size and (lit := relit(prev, cur)) is not prev
+            if fading:
+                now = np.abs(cur - lit) > 16
+                n = int(now.sum())
             quiet = quiet + 1 if n / now.size < STILL else 0
             travelling = False
             if 5 <= n <= POINTER_MAX:
@@ -291,7 +296,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 spots = pointer.blobs(now) if apart else []
                 if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
                     travelling = True
-                    if moves is not None:
+                    if moves is not None and not fading:  # the pointer looks different in another light
                         moves.append((i - 1, [(b[0] / W, b[1] / H, b[2] / W, b[3] / H) for b in spots]))
                 fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
                 left = bool(pos) and bool(now[_around(pos)].any())
@@ -305,6 +310,8 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 if spot and (left or (trail and far)):
                     pos, moved = spot, t
             mask = np.abs(cur - ref) > 16
+            if mask.mean() > 0.02:
+                mask = np.abs(cur - relit(ref, cur)) > 16
             if pos:  # the pointer itself is not a change to the screen
                 mask[_around(pos)] = False
             total = float(mask.mean())
