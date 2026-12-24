@@ -158,6 +158,11 @@ def _how(m: media.Moment) -> str:
             "change": "probably a click" if m.x is not None else "input unknown"}[m.kind]
 
 
+def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
+    """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
+    return m.kind == "change" and not useful and not said and m.weight < 0.02
+
+
 def process(job: dict) -> None:
     rec_id, path = job["id"], folder(job["id"])
     began, step = time.time(), Progress(rec_id)
@@ -212,7 +217,7 @@ def process(job: dict) -> None:
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             seen = ai.look(sheet, _hint(m), previous, said)
-            if m.kind == "change" and not seen["useful"] and len(moments) > 1:
+            if len(moments) > 1 and _ignorable(m, seen["useful"], said):
                 continue
             notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
             previous = seen["title"]

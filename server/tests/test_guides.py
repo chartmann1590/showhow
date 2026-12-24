@@ -160,3 +160,12 @@ def test_separate_clicks_are_never_merged_into_one_step():
     assert [s["title"] for s in typing] == ["All of it"]
     chosen = pipeline._assemble([written(1, 2)], [note(1, 3), note(2, 4.6)])
     assert len(chosen) == 1
+
+
+def test_only_small_unnarrated_changes_can_be_dropped():
+    small, page = (media.Moment(1, 2, "change", weight=w) for w in (0.004, 0.027))
+    assert pipeline._ignorable(small, False, "")
+    assert not pipeline._ignorable(small, True, "")
+    assert not pipeline._ignorable(small, False, "Now I open the menu")
+    assert not pipeline._ignorable(page, False, "")
+    assert not pipeline._ignorable(media.Moment(1, 1, "click", weight=0.0), False, "")
