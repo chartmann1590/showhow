@@ -223,9 +223,10 @@ SECTIONS = {"type": "object", "required": ["sections"], "properties": {"sections
     "properties": {"first_step": {"type": "integer"}, "title": _s(70)}}}}}
 
 SECTIONS_SYSTEM = """You divide the steps of a long guide into sections, so readers can find their way.
-- A section covers one goal, usually 6 to 15 steps in a row. Start a new one where the goal, the page or the tool changes.
+- A section covers one goal, usually 8 to 20 steps in a row. Start a new one where the goal, the page or the tool changes.
 - first_step: the number of the step it starts with.
-- title: 2 to 7 words in sentence case that name the goal, for example "Set up the monthly budget". No numbers, no "Section".
+- title: 2 to 7 words in sentence case that name what all its steps achieve together, for example "Set up the February
+  budget". Never the name of a single step, such as "Select cell C10". No numbers, no "Section".
 If the first steps still belong to the section before, start with the next one that doesn't."""
 
 

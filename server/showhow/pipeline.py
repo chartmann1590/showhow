@@ -519,7 +519,8 @@ def _add_sections(steps: list[dict], goal: str) -> None:
             continue
         for f in sorted(found, key=lambda f: f["first_step"]):
             n, title = f["first_step"] - 1, f["title"].strip().rstrip(".")
-            if i <= n < i + len(batch) and title and title != previous and (n - last >= 4 or last < 0):
+            apart = last < 0 or n - last >= (8 if len(steps) > 100 else 4)
+            if i <= n < i + len(batch) and title and title != previous and apart:
                 steps[n]["section"], previous, last = title, title, n
     first = next((s for s in steps if s["section"]), None)
     if first and first is not steps[0]:

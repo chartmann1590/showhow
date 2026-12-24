@@ -491,7 +491,7 @@ def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: l
     sprites = pointer.learn(video, FPS, moves[::max(1, len(moves) // 60)], size)
     if not sprites:
         return changes
-    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(1, 6)}
+    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(-1, 6)}
     find = pointer.Finder(sprites)
     spots = {}
     on_progress(0)
@@ -510,9 +510,17 @@ def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: l
     for c in changes:
         # The pointer can change shape or vanish for an instant as it clicks, so look back a little.
         seen = {i: next((k for k in range(1, 5) if spots.get(i - k)), 1) for i in c.extra["jumps"]}
-        at = {i: spots.get(max(0, i - k)) for i, k in seen.items()}
+        at, arrived = {i: spots.get(max(0, i - k)) for i, k in seen.items()}, set()
+        for i, spot in at.items():
+            # Quick hands click the instant they arrive. If it was on its way just before, where it stopped is what counts.
+            here = spots.get(i)
+            moving = spot and not near(spot, spots.get(max(0, i - seen[i] - 1)), 0.004)
+            if moving and here and near(here, spots.get(i + 1), 0.004):
+                at[i], arrived = here, arrived | {i}
+            elif moving and seen[i] > 1:
+                at[i] = None  # lost from sight on its way to somewhere else
         # Things light up as the pointer passes over them. A click lands while it is still.
-        still = [i for i in at if not at[i] or near(at[i], spots.get(max(0, i - seen[i] - 1)), 0.004)]
+        still = [i for i in at if not at[i] or i in arrived or near(at[i], spots.get(max(0, i - seen[i] - 1)), 0.004)]
         jumps = still if any(at[i] for i in still) else list(at)[-1:]
         parts: list[tuple[int, tuple | None]] = []
         for i in jumps:
