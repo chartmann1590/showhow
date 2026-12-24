@@ -181,6 +181,13 @@ def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | N
     later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
     earlier = media.frame(video, last.before, tmp / "typing" / "earlier.jpg", 2560) if last and last.before < m.before else None
     lines = ocr.typed(shots, _changed, later, (m.after - m.before) / max(1, len(shots) - 1), earlier)
+    if m.x is not None and len(lines) == 1 and len(lines[0]) == 1:
+        # One small word right where the pointer was. It didn't appear, the pointer left it.
+        word = lines[0][0]
+        with Image.open(shots[0]) as im:
+            x, y = m.x * im.width, m.y * im.height
+        if word.w < 2.5 * max(word.h, 14) and word.x - 14 < x < word.x + word.w and word.y - 14 < y < word.y + word.h:
+            lines = []
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
 
@@ -302,11 +309,26 @@ def _beside(m: media.Moment) -> str:
             "something else is closer to the circle.") if m.extra.get("beside") else ""
 
 
+def _read_label(m: media.Moment, pictures: list[Path]) -> None:
+    """Read the name of what was clicked. The pointer often covers it, so an earlier picture may show it better."""
+    if not ocr.available or m.x is None or _by_keyboard(m):
+        return
+    for picture in pictures:
+        with Image.open(picture) as im:
+            if text := ocr.label(im.convert("RGB"), m.x * im.width, m.y * im.height):
+                m.extra["label"] = text
+                return
+
+
+def _named(m: media.Moment) -> str:
+    return f' Text recognition reads "{m.extra["label"]}" right at that spot.' if m.extra.get("label") else ""
+
+
 def _hint(m: media.Moment) -> str:
     if m.kind == "click":
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
-        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _beside(m)
+        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _named(m) + _beside(m)
     if m.extra.get("strip"):
         did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
                "the user used the keyboard, so do not say they clicked.")
@@ -327,7 +349,7 @@ def _hint(m: media.Moment) -> str:
                 "side panels often change by themselves, so do not name a button in them.")
     if m.x is not None:
         return ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, "
-                "so that is most likely the control the user clicked.") + _beside(m)
+                "so that is most likely the control the user clicked.") + _named(m) + _beside(m)
     b = m.box or [0, 0, 1, 1]
     if b[2] * b[3] > 0.5:
         return "most of the screen changed."
@@ -435,6 +457,8 @@ def process(job: dict) -> None:
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
             _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None,
                          moments[i - 1] if i else None)
+            settled = moments[i - 1].after if i else 0.0
+            _read_label(m, [before, media.frame(video, settled, tmpdir / "settled.jpg")] if settled < m.before else [before])
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:

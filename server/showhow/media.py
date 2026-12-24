@@ -161,14 +161,15 @@ def frame(video: Path, t: float, dst: Path, width: int | None = None) -> Path:
 
 
 def frames(video: Path, start: float, end: float, most: int, folder: Path) -> list[Path]:
-    """Evenly spaced pictures between two times, the last one included."""
+    """Evenly spaced pictures between two times, with exactly the first and the last moment."""
     step = max(0.5, (end - start) / most)
     folder.mkdir(exist_ok=True)
     for old in folder.glob("*.jpg"):
         old.unlink()
     _run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0, start):.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
           "-vf", f"fps={1 / step:.4f},scale='min(2560,iw)':-2", "-q:v", "2", str(folder / "%03d.jpg")], 300)
-    return [*sorted(folder.glob("*.jpg")), frame(video, end, folder / "last.jpg", 2560)]
+    between = sorted(folder.glob("*.jpg"))
+    return [frame(video, start, folder / "first.jpg", 2560), *between, frame(video, end, folder / "last.jpg", 2560)]
 
 
 # -------------------------------------------------------------- finding moments
