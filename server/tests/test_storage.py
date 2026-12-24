@@ -45,6 +45,7 @@ class Google:
             return httpx.Response(404, json={"error": {"errors": [{"reason": "notFound"}]}})
         if r.method == "GET" and file_id and q.get("alt") == "media":
             data = self.files[file_id]["data"]
+            assert r.headers["accept-encoding"] == "identity"
             if m := re.fullmatch(r"bytes=(\d+)-(\d*)", r.headers.get("range", "")):
                 a, b = int(m[1]), int(m[2] or len(data) - 1)
                 return httpx.Response(206, content=data[a:b + 1], headers={"content-range": f"bytes {a}-{b}/{len(data)}"})

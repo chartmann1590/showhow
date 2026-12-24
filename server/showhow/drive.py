@@ -234,7 +234,8 @@ def upload(path: Path, name: str, parent: str, props: dict, file_id: str | None 
 @contextmanager
 def _open(file_id: str, span: str = ""):
     for attempt in (1, 2):
-        headers = {"Authorization": f"Bearer {_token()}", **({"Range": span} if span else {})}
+        # Unpacked, so that the length Google reports is the length that is passed on.
+        headers = {"Authorization": f"Bearer {_token()}", "Accept-Encoding": "identity", **({"Range": span} if span else {})}
         try:
             with client.stream("GET", f"{API}/files/{file_id}", params={"alt": "media"}, headers=headers, timeout=120) as r:
                 if r.status_code == 401 and attempt == 1:
