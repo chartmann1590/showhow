@@ -115,7 +115,7 @@ def typed(frames: list[Path], changed) -> list[list[Word]]:
         end = n - 1
         # Formulas give way to their result, and search boxes empty themselves, so look at the moments in between too.
         for k in range(start + 1, end + 1):
-            if size[k - 1] > 0.0002:
+            if k == end or size[k - 1] > 0.0002:
                 for word in _fresh(ims[start], ims[k], changed(ims[start], ims[k])):
                     if k == end or word.text.startswith("="):
                         add(word, k)

@@ -23,7 +23,7 @@ def screen(path, *texts, box=None):
 
 def test_rows_of_values_are_read_in_order(tmp_path):
     a, b, c = (40, 120, "Groceries"), (400, 120, "1178"), (40, 160, "Internet")
-    shots = [screen(tmp_path / f"{i}.png", *t) for i, t in enumerate([(), (a,), (a, b), (a, b, c)])]
+    shots = [screen(tmp_path / f"{i}.png", *t) for i, t in enumerate([(), (a,), (a, b), (a, b, c), (a, b, c)])]
     assert ocr.entries(ocr.typed(shots, pipeline._changed), 75) == [["Groceries", "1178"], ["Internet"]]
 
 
@@ -44,4 +44,8 @@ def test_everything_read_reaches_the_guide():
     note = {"m": m, "new_text": ""}
     w = pipeline._with_text({"title": "Add the internet row", "instruction": "Type **292** in the Planned column."}, [note])
     assert w["instruction"].endswith("Type **613**.")
+    m.extra["certain"] = ["Groceres", "273"]  # the pointer hid a letter
+    w = pipeline._with_text({"title": "Add groceries", "instruction": "Type 'Groceries' in A3."}, [note])
+    assert w["instruction"] == "Type 'Groceries' in A3. Type **273**."
+    m.extra["certain"] = ["Internet", "292", "613"]
     assert pipeline._plain_typing(m, "Calc")["instruction"] == "Type **Internet**, **292** and **613**, one field after another."

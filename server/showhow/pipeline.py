@@ -1,4 +1,5 @@
 """Turns an uploaded recording into a guide. One job at a time, resumable after a restart."""
+import difflib
 import json
 import re
 import secrets
@@ -553,10 +554,20 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
     return [_step(_with_text(w, group), group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
 
 
+def _mentions(said: str, text: str) -> bool:
+    """Whether the text is there already. Letters may differ, because the pointer can hide one from the reader."""
+    if text.lower() in said:
+        return True
+    if any(c.isdigit() for c in text):
+        return False
+    near = said.replace("'", " ").replace('"', " ").replace(".", " ").replace(",", " ").split()
+    return all(difflib.get_close_matches(word, near, 1, 0.75) for word in text.lower().split())
+
+
 def _with_text(w: dict, notes: list[dict]) -> dict:
     """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
     said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
-    missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and t.lower() not in said]
+    missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and not _mentions(said, t)]
     if missing:
         return {**w, "instruction": f"{w['instruction'].strip()} Type {_listed(list(dict.fromkeys(missing)))}."}
     for n in notes:
