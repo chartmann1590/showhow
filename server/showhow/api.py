@@ -6,18 +6,20 @@ import shutil
 import sqlite3
 import time
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import ai, db, media, pipeline, render, youtube
+from . import ai, db, drive, media, pipeline, render, storage, youtube
 from .auth import admin_user, current_user
 from .config import config
 
 router = APIRouter(prefix="/api")
 CHUNK_LIMIT = 32 * 1024 * 1024
+NO_ROOM = "The server is almost out of disk space. Delete guides you no longer need, or try again later."
 Unit = Field(ge=0, le=1)
 
 
@@ -67,8 +69,8 @@ def list_recordings(user: dict = Depends(current_user)):
 
 @router.post("/recordings")
 def create_recording(body: NewRecording, user: dict = Depends(current_user)):
-    if shutil.disk_usage(config.data_dir).free < 1 << 30:
-        raise HTTPException(507, "The server is almost out of disk space. Delete old recordings first.")
+    if not storage.accepting():
+        raise HTTPException(507, NO_ROOM)
     rec_id, now = secrets.token_hex(8), time.time()
     title = body.title.strip()
     pipeline.folder(rec_id).mkdir(parents=True)
@@ -90,8 +92,8 @@ def create_from_link(body: Link, user: dict = Depends(current_user)):
     vid = youtube.video_id(body.url)
     if not vid:
         raise HTTPException(422, "That doesn't look like a link to a YouTube video.")
-    if shutil.disk_usage(config.data_dir).free < 2 << 30:
-        raise HTTPException(507, "The server is almost out of disk space. Delete old recordings first.")
+    if not storage.accepting():
+        raise HTTPException(507, NO_ROOM)
     waiting = db.one("SELECT COUNT(*) AS n FROM recordings WHERE user_id=? AND source='youtube' "
                      "AND status IN ('queued','processing')", user["id"])["n"]
     if waiting >= 20:
@@ -132,7 +134,7 @@ async def upload_chunk(rec_id: str, offset: int, request: Request):
             raise HTTPException(409, {"message": "Upload position doesn't match.", "offset": size})
         if size + len(body) > config.max_upload_mb << 20:
             raise HTTPException(413, f"Recordings can be up to {config.max_upload_mb} MB.")
-        if shutil.disk_usage(raw.parent).free < 1 << 30:
+        if not storage.accepting():
             raise HTTPException(507, "The server is almost out of disk space. The upload continues once there is room.")
         with open(raw, "ab") as f:
             f.write(body)
@@ -202,6 +204,7 @@ def delete_recording(rec_id: str, user: dict = Depends(current_user)):
     db.run("DELETE FROM settings WHERE key=?", f"named:{rec_id}")
     db.run("DELETE FROM notifications WHERE recording_id=?", rec_id)
     shutil.rmtree(pipeline.folder(rec_id), ignore_errors=True)
+    storage.wake()
     return {"ok": True}
 
 
@@ -312,7 +315,7 @@ MEDIA = {"video.mp4": "video/mp4", "captioned.mp4": "video/mp4", "poster.jpg": "
          "captions.vtt": "text/vtt", "captions.srt": "application/x-subrip"}
 
 
-def _file(rec: dict, name: str, download: bool) -> Response:
+def _file(rec: dict, name: str, download: bool, span: str = "") -> Response:
     base = pipeline.folder(rec["id"])
     if re.fullmatch(r"[0-9a-f]{8}-\d{1,9}\.jpg", name):
         path, kind = base / "shots" / name, "image/jpeg"
@@ -320,13 +323,19 @@ def _file(rec: dict, name: str, download: bool) -> Response:
         path, kind = base / name, MEDIA[name]
     else:
         raise HTTPException(404, "No such file.")
-    if not path.exists():
-        raise HTTPException(404, "That file isn't ready yet.")
     headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
+    label = {"captioned.mp4": " (captioned)"}.get(name, "")
+    label = render.file_name(rec["title"]) + label + path.suffix
+    if not path.exists():
+        kept = storage.away(rec["id"], name)
+        if not kept:
+            raise HTTPException(404, "That file isn't ready yet.")
+        if download:
+            headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(label)}"
+        status, more, pieces = drive.stream(kept["drive_id"], span if re.fullmatch(r"bytes=\d*-\d*", span) else "")
+        return StreamingResponse(pieces, status, {**headers, **more}, kind)
     if download:
-        label = {"captioned.mp4": " (captioned)"}.get(name, "")
-        return FileResponse(path, media_type=kind, headers=headers,
-                            filename=render.file_name(rec["title"]) + label + path.suffix)
+        return FileResponse(path, media_type=kind, headers=headers, filename=label)
     return FileResponse(path, media_type=kind, headers=headers)
 
 
@@ -350,8 +359,8 @@ def _export(rec: dict, kind: str, check: bool) -> Response | dict:
 
 
 @router.get("/recordings/{rec_id}/files/{name}")
-def recording_file(rec_id: str, name: str, download: bool = False, user: dict = Depends(current_user)):
-    return _file(owned(rec_id, user), name, download)
+def recording_file(rec_id: str, name: str, request: Request, download: bool = False, user: dict = Depends(current_user)):
+    return _file(owned(rec_id, user), name, download, request.headers.get("range", ""))
 
 
 @router.get("/recordings/{rec_id}/export/{kind}")
@@ -378,12 +387,12 @@ def shared_guide(token: str):
 
 
 @router.get("/share/{token}/files/{name}")
-def shared_file(token: str, name: str, download: bool = False):
+def shared_file(token: str, name: str, request: Request, download: bool = False):
     rec = _shared(token)
     # Only screenshots the guide still uses; removed ones may have been removed for a reason.
     if name not in MEDIA and name not in {s["shot"] for s in json.loads(rec["doc"])["steps"]}:
         raise HTTPException(404, "No such file.")
-    return _file(rec, name, download)
+    return _file(rec, name, download, request.headers.get("range", ""))
 
 
 @router.get("/share/{token}/export/{kind}")

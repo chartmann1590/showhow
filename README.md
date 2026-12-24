@@ -25,6 +25,7 @@ Showhow records your screen while you do something: build a slide deck, file an 
 - **Signs people in** with built-in accounts or single sign-on through any OpenID Connect provider (Authentik, Entra, Google, Keycloak, Okta).
 - **Installs as an app** (PWA) with push notifications when a guide is ready.
 - **Emails when a guide is ready**, sent through your own Google account. [No mail server needed](docs/email.md).
+- **Looks after its own storage.** Clears leftovers, warns admins early, and [copies guides to Google Drive](docs/storage.md) through your own account.
 - **Stays private.** No cloud AI, no telemetry. Guides are visible only to their owner, not even to admins.
 
 | Desktop app | PDF export |
@@ -56,6 +57,7 @@ Open <http://localhost:8080> and create the first account, which becomes the adm
 | [Configuration](docs/configuration.md) | Every setting, choosing models |
 | [Single sign-on](docs/sso.md) | Authentik, Entra, Google and others |
 | [Email](docs/email.md) | Send notifications through a Google account |
+| [Storage and backups](docs/storage.md) | Free space, alerts, copies in Google Drive, restoring |
 | [Desktop app](docs/desktop.md) | Installing, permissions, privacy, building |
 | [How it works](docs/architecture.md) | The pipeline, data model and security design |
 | [API](docs/api.md) | Automate uploads and exports |

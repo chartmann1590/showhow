@@ -52,7 +52,9 @@ Copy the installers from the [releases page](https://github.com/chartmann1590/sh
 
 ## Back up
 
-Copy `/var/lib/showhow`. For a consistent database copy while running:
+The easiest way is **Settings → Storage**, which [copies every guide to Google Drive](storage.md) and can bring them back.
+
+To do it yourself, copy `/var/lib/showhow`. For a consistent database copy while running:
 
 ```bash
 sqlite3 /var/lib/showhow/showhow.db ".backup '/backup/showhow.db'"
@@ -62,6 +64,6 @@ sqlite3 /var/lib/showhow/showhow.db ".backup '/backup/showhow.db'"
 
 ## Troubleshooting
 
-- **Settings → System** shows whether each model is reachable, plus free disk space.
+- **Settings → System** shows whether each model is reachable, plus free disk space. **Settings → Storage** shows what uses it.
 - `journalctl -u showhow -f` (or `docker compose logs -f`) shows each job and any AI errors.
 - *The AI server didn't answer properly*: usually the GPU is out of memory because another service is using it. Showhow retries four times. Choose **Try again** when the GPU is free.

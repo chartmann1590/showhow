@@ -1,6 +1,6 @@
 import { Copy, Laptop, MonitorDown, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { ago, api, type User } from '../api'
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push'
 import { Confirm, Dialog, Spinner, Switch, useSession, useTitle, useToast, useUser } from '../ui'
@@ -10,14 +10,17 @@ const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Obj
 export function Settings() {
   useTitle('Settings')
   const user = useUser()
-  const tabs = ['You', 'Notifications', 'Devices', ...(user.role === 'admin' ? ['People', 'Sign-in', 'Email', 'System'] : [])]
+  const tabs = ['You', 'Notifications', 'Devices', ...(user.role === 'admin' ? ['People', 'Sign-in', 'Email', 'Storage', 'System'] : [])]
+  const { hash } = useLocation()
   const [tab, setTab] = useState(() => tabs.find((t) => t.toLowerCase() === location.hash.slice(1)) ?? 'You')
+  // A notification can link to a section while this page is already open.
+  useEffect(() => { const t = tabs.find((t) => t.toLowerCase() === hash.slice(1)); if (t) setTab(t) }, [hash]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="page settings">
       <h1>Settings</h1>
       <div className="settings-cols">
         <nav aria-label="Settings sections">{tabs.map((t) => <button key={t} type="button" aria-current={t === tab ? 'page' : undefined} onClick={() => { setTab(t); history.replaceState(null, '', `#${t.toLowerCase()}`) }}>{t}</button>)}</nav>
-        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, Email: <EmailSetup />, System: <System /> }[tab]}</section>
+        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, Email: <EmailSetup />, Storage: <Storage />, System: <System /> }[tab]}</section>
       </div>
     </div>
   )
@@ -122,6 +125,96 @@ function EmailSetup() {
       <Switch label="Let people turn on email notifications" hint="Each person chooses for themselves in Notifications" checked={m.enabled} onChange={(v) => setM({ ...m, enabled: v })} />
       <div><button className="btn primary">Save</button></div>
     </form>
+  )
+}
+
+type Store = {
+  free: number; total: number; level: 'fine' | 'low' | 'critical'; low: number; usage: Record<'videos' | 'pictures' | 'exports' | 'apps', number>
+  guides: number; copied: number; away: number; doing: string; last: number | null; trouble: string; drive_space: { used: number; total: number | null } | null
+  enabled: boolean; url: string; offload: boolean; script: string; manifest: string
+}
+const size = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`)
+
+function Storage() {
+  const toast = useToast()
+  const [s, setS] = useState<Store | null>(null)
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  const load = useCallback((first = false) => api<Store>('/admin/storage').then((r) => { setS(r); if (first) setUrl(r.url) }), [])
+  useEffect(() => { load(true).catch((e) => toast(e.message, true)) }, [load, toast])
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) load().catch(() => {}) }, 5000); return () => clearInterval(t) }, [load])
+  if (!s) return <Spinner />
+  const copy = (text: string, done: string) => navigator.clipboard.writeText(text).then(() => toast(done), () => toast('Copying is blocked here. Open Showhow over HTTPS and try again.', true))
+  const save = async (change: Partial<Pick<Store, 'enabled' | 'offload'>>, done: string) => {
+    setBusy(true)
+    try { const r = await api<Store>('/admin/storage', { method: 'PUT', json: { enabled: s.enabled, offload: s.offload, url, ...change } }); setS(r); setUrl(r.url); toast(done) } catch (x) { toast((x as Error).message, true) }
+    setBusy(false)
+  }
+  const parts = ([['Videos', s.usage.videos], ['Screenshots', s.usage.pictures], ['Exports', s.usage.exports], ['Desktop apps', s.usage.apps]] as const).map(([name, n]) => ({ name, n }))
+  const other = Math.max(0, s.total - s.free - parts.reduce((a, p) => a + p.n, 0))
+  const connected = !!s.url
+  return (
+    <>
+      <div className="card stack">
+        <h2>Storage</h2>
+        <div>
+          <p className="disk-line"><b>{size(s.free)} free</b> of {size(s.total)}</p>
+          <div className="disk" role="img" aria-label={`${Math.round((1 - s.free / s.total) * 100)}% of the disk is in use`}>
+            {parts.map((p, i) => p.n > 0 && <i key={p.name} className={`part-${i}`} style={{ flexGrow: p.n }} />)}
+            <i className="part-other" style={{ flexGrow: other }} /><i className="part-free" style={{ flexGrow: s.free }} />
+          </div>
+          <ul className="disk-key">{parts.map((p, i) => <li key={p.name}><i className={`part-${i}`} />{p.name}<span>{size(p.n)}</span></li>)}<li><i className="part-other" />System and other<span>{size(other)}</span></li></ul>
+        </div>
+        {s.level !== 'fine' && <p className="warn" role="status">{s.level === 'critical' ? 'New recordings are paused until there is more room.' : 'Space is running low.'} {s.enabled ? 'Showhow is moving older videos to Google Drive.' : 'Connect Google Drive below, or delete guides you no longer need.'}</p>}
+        <p className="muted">Showhow clears out leftovers by itself and tells admins before space runs out, at {size(s.low)} free. Turn on push or email under Notifications to get that on your phone too.</p>
+      </div>
+      <div className="card stack">
+        <div className="row between"><h2>Copies in Google Drive</h2>{connected && s.enabled && <button type="button" className="btn small" disabled={!!s.doing} onClick={() => api<Store>('/admin/storage/run', { method: 'POST' }).then((r) => { setS(r); toast('Checking for changes') }).catch((e) => toast(e.message, true))}>Copy now</button>}</div>
+        <p className="muted">A script in your Google account lets Showhow save a copy of every guide. It can only see files it made itself, nothing else in your Drive.</p>
+        {connected && (
+          <ul className="rows">
+            <li><i className={s.trouble ? 'led bad' : s.enabled ? 'led good' : 'led'} /><span><b>{s.copied} of {s.guides} guide{s.guides === 1 ? '' : 's'} copied</b><small>{s.trouble || (!s.enabled ? 'New copies are turned off' : s.doing || (s.last ? `Up to date ${ago(s.last)}` : 'Starting soon'))}</small></span></li>
+            {s.drive_space && <li><i className="led good" /><span><b>Google storage</b><small>{size(s.drive_space.used)} used{s.drive_space.total ? ` of ${size(s.drive_space.total)}` : ''}</small></span></li>}
+            {s.away > 0 && <li><i className="led good" /><span><b>{s.away} guide{s.away === 1 ? ' plays' : 's play'} from Google Drive</b><small>Don't delete the Showhow backup folder. These videos are only there.</small></span></li>}
+          </ul>
+        )}
+        <details open={!connected}>
+          <summary>{connected ? 'Script and address' : 'Set it up'}</summary>
+          <form className="stack setup-form" onSubmit={(e) => { e.preventDefault(); save({ enabled: true }, 'Google Drive is connected') }}>
+            <ol className="setup">
+              <li>Open <a href="https://script.google.com/create" target="_blank" rel="noreferrer">a new Apps Script project</a>. Keep it separate from the email script.</li>
+              <li>Copy the script, replace everything in <b>Code.gs</b> with it, and save. It contains a private key, so don't share it.<div><button type="button" className="btn" onClick={() => copy(s.script, 'Script copied')}><Copy size={17} aria-hidden />Copy script</button></div></li>
+              <li>Open <b>Project Settings</b> and tick <b>Show "appsscript.json" manifest file in editor</b>. Back in the editor, replace everything in <b>appsscript.json</b> with this, and save.<div><button type="button" className="btn" onClick={() => copy(s.manifest, 'appsscript.json copied')}><Copy size={17} aria-hidden />Copy appsscript.json</button></div></li>
+              <li>Choose <b>Deploy</b>, <b>New deployment</b>, <b>Web app</b>. Set <b>Execute as</b> to <b>Me</b> and <b>Who has access</b> to <b>Anyone</b>, then approve access.</li>
+              <li>Paste the web app URL below. Showhow checks that it works.</li>
+            </ol>
+            <label>Web app URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec" autoComplete="off" /></label>
+            <div><button className="btn primary" disabled={busy || !url.trim()}>{busy ? 'Checking' : connected ? 'Save' : 'Connect'}</button></div>
+          </form>
+        </details>
+        {connected && <>
+          <Switch label="Copy guides to Google Drive" hint="New and changed guides within minutes, and the database once a day" checked={s.enabled} disabled={busy} onChange={(v) => save({ enabled: v }, 'Saved')} />
+          <Switch label="Free up space by itself" hint="When the disk gets full, the videos you used least stay only in Google Drive. They still play." checked={s.offload} disabled={busy || !s.enabled} onChange={(v) => save({ offload: v }, 'Saved')} />
+          <div className="row between"><span className="muted">Lost guides on this server?</span><button type="button" className="btn small" onClick={() => setRestoring(true)}>Bring back missing guides</button></div>
+        </>}
+      </div>
+      {restoring && <Restore onClose={() => setRestoring(false)} />}
+    </>
+  )
+}
+
+function Restore({ onClose }: { onClose: () => void }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  return (
+    <Dialog title="Bring back missing guides" onClose={onClose}>
+      <p className="muted">Showhow looks for guides that are in Google Drive but not on this server, and adds them. Guides you have now don't change. You get a notification when it's done.</p>
+      <footer>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={async () => { setBusy(true); try { await api('/admin/storage/restore', { method: 'POST' }); toast('Looking for missing guides'); onClose() } catch (x) { toast((x as Error).message, true); setBusy(false) } }}>Bring back</button>
+      </footer>
+    </Dialog>
   )
 }
 

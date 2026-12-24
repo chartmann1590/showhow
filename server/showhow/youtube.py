@@ -63,6 +63,8 @@ def fetch(vid: str, folder: Path, on_progress=lambda p: None, quiet: float = 600
     work = folder.resolve() / "fetch"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
+    # The finished guide needs about three times the size of the video.
+    room = min(config.max_upload_mb, max(50, shutil.disk_usage(work).free // 3 >> 20))
     # Its own small environment: this program has no business with the server's settings.
     env = {"PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]), "HOME": str(work),
            "DENO_DIR": str(work / "deno"), "TMPDIR": str(work), "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1"}
@@ -70,7 +72,7 @@ def fetch(vid: str, folder: Path, on_progress=lambda p: None, quiet: float = 600
     cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--no-playlist",
            "--use-extractors", "youtube", "--socket-timeout", "30", "--retries", "5", "--fragment-retries", "20",
            "-f", "bv*[height<=1080]+ba/bv*+ba/b", "-S", "res:1080,vcodec:h264", "--merge-output-format", "mp4/mkv",
-           "--match-filters", f"!is_live & duration<=?{LONGEST}", "--max-filesize", f"{config.max_upload_mb}M",
+           "--match-filters", f"!is_live & duration<=?{LONGEST}", "--max-filesize", f"{room}M",
            "--print", "before_dl:INFO %(.{title,channel,duration})j", "--no-simulate", "--no-quiet", "--newline",
            "--progress-template", "download:PART %(progress._percent_str)s",
            "-o", str(work / "video.%(ext)s"), "--", address(vid)]
