@@ -164,11 +164,13 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
     return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
 
 
-def _read_typing(video: Path, m: media.Moment, tmp: Path) -> None:
+def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None) -> None:
     """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
-    if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 3)):
+    if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 1.5)):
         return
-    lines = ocr.typed(media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing"), _changed)
+    shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
+    later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
+    lines = ocr.typed(shots, _changed, later)
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
 
@@ -413,7 +415,7 @@ def process(job: dict) -> None:
             else:
                 during = None
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
-            _read_typing(video, m, tmpdir)
+            _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None)
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:

@@ -163,7 +163,8 @@ def new_text(before: Path, after: Path) -> str:
             old.remove(match[0])  # still there, perhaps read slightly differently
         else:
             fresh.append(word)
-    return " ".join(fresh)
+    # Headings and rulers are not typing.
+    return "" if sum(len(f) < 3 for f in fresh) > max(2, len(fresh) / 2) else " ".join(fresh)
 
 
 OVERVIEW = {"type": "object", "required": ["title", "summary", "purpose", "prerequisites", "outcome"], "properties": {

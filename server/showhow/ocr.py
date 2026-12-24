@@ -42,6 +42,8 @@ def words(im: Image.Image, box: tuple[int, int, int, int]) -> list[Word]:
     found = []
     for r in csv.DictReader(io.StringIO(out.decode("utf-8", "replace")), delimiter="\t", quoting=csv.QUOTE_NONE):
         text = (r.get("text") or "").strip().strip("|‘’'`~_")
+        if text[:1].isdigit():
+            text = text.rstrip("])}|")  # the edge of a cell
         if text and any(c.isalnum() for c in text) and float(r["conf"]) >= 35:
             found.append(Word(text, float(r["conf"]), box[0] + int(r["left"]) / k, box[1] + int(r["top"]) / k,
                               int(r["width"]) / k, int(r["height"]) / k))
@@ -59,6 +61,11 @@ def _alike(a: str, b: str) -> bool:
 
 def _touches(w: Word, areas: list[tuple[float, float, float, float]]) -> bool:
     return any(w.x < a[2] and a[0] < w.x + w.w and w.y < a[3] and a[1] < w.y + w.h for a in areas)
+
+
+def _calm(size: list[float]) -> int:
+    """The first frame after the last large change."""
+    return next((i + 1 for i in range(len(size) - 1, -1, -1) if size[i] >= 0.05), 0)
 
 
 def _fresh(before: Image.Image, after: Image.Image, parts: list) -> list[Word]:
@@ -86,11 +93,38 @@ def _fresh(before: Image.Image, after: Image.Image, parts: list) -> list[Word]:
     return out
 
 
-def typed(frames: list[Path], changed) -> list[list[Word]]:
+def _complete(kept: list[Word], start: Image.Image, later: Image.Image, changed) -> list[Word]:
+    """Read typed lines once more when the pointer has moved on, for the letters and words it was covering."""
+    if later.size != start.size or not kept:
+        return kept
+    w, h = later.size
+    box = (max(0, int(min(k.x for k in kept) - 0.4 * w)), max(0, int(min(k.y for k in kept)) - 90),
+           min(w, int(max(k.x + k.w for k in kept) + 0.4 * w)), min(h, int(max(k.y + k.h for k in kept)) + 160))
+    now, areas = words(later, box), [(p[0] * w - 3, p[1] * h - 3, (p[0] + p[2]) * w + 3, (p[1] + p[3]) * h + 3)
+                                     for p in changed(start, later)]
+    for k in kept:
+        whole = next((o for o in now if _same_place(o, k) and k.text.lower() in o.text.lower()), None) or \
+            next((o for o in now if _same_place(o, k) and o.sure > 85 and _alike(o.text, k.text)
+                  and len(o.text) >= len(k.text)), None)
+        if whole:
+            k.text, k.sure, k.x, k.w = whole.text, max(whole.sure, k.sure), whole.x, whole.w
+    kept = [k for i, k in enumerate(kept) if not any(o.x == k.x and o.text == k.text and _same_place(o, k) for o in kept[:i])]
+    old, extra = words(start, box), []
+    for o in now:
+        line = next((k for k in kept if abs(k.y + k.h / 2 - o.y - o.h / 2) < 0.6 * max(k.h, o.h)), None)
+        if line and o.sure > 75 and len(o.text) > 2 and _touches(o, areas) and not any(_same_place(o, k) for k in kept) \
+                and not any(_same_place(o, b) and _alike(o.text, b.text) for b in old):
+            o.first = line.first
+            extra.append(o)
+    return kept + extra
+
+
+def typed(frames: list[Path], changed, later: Path | None = None) -> list[list[Word]]:
     """The text that was typed while these frames were recorded, as lines of words in the order they appeared.
 
     `changed(a, b)` lists the parts of the screen that differ, as fractions. A large change is a page, a menu or a
-    dialog. It ends one stretch of typing, and the text that comes with it doesn't count.
+    dialog. It ends one stretch of typing, and the text that comes with it doesn't count. `later` is a picture from
+    just before the next action.
     """
     if not available or len(frames) < 2:
         return []
@@ -120,6 +154,10 @@ def typed(frames: list[Path], changed) -> list[list[Word]]:
                     if k == end or word.text.startswith("="):
                         add(word, k)
         start = n
+    if later:
+        after = Image.open(later).convert("RGB")
+        if after.size == ims[-1].size and sum(p[2] * p[3] for p in changed(ims[-1], after)) < 0.05:
+            kept = _complete(kept, ims[_calm(size)], after, changed)
     # A formula bar shows what is typed in the cell below it.
     kept = [k for k in kept if not any(o is not k and o.y > k.y + k.h and _alike(o.text, k.text) for o in kept)]
     lines: list[list[Word]] = []

@@ -34,6 +34,20 @@ def test_a_formula_counts_and_its_result_does_not(tmp_path):
     assert read and read[0][0].startswith("=SUM")
 
 
+def test_letters_behind_the_pointer_are_read_later(tmp_path):
+    def shot(name, *texts, pointer=None):
+        path = screen(tmp_path / name, *texts)
+        if pointer:
+            im = Image.open(path)
+            ImageDraw.Draw(im).rectangle([pointer[0], pointer[1], pointer[0] + 40, pointer[1] + 26], fill="black")
+            im.save(path)
+        return path
+    row = ((40, 120, "Electricity"), (400, 120, "352"))
+    shots = [shot("0.png", pointer=(30, 118)), shot("1.png", *row, pointer=(30, 118))]
+    later = shot("2.png", *row, pointer=(700, 400))
+    assert ocr.entries(ocr.typed(shots, pipeline._changed, later), 75) == [["Electricity", "352"]]
+
+
 def test_a_dialog_is_not_typing(tmp_path):
     shots = [screen(tmp_path / "0.png"), screen(tmp_path / "1.png", box=(300, 200, 900, 560))]
     assert ocr.typed(shots, pipeline._changed) == []
