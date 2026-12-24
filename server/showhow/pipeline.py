@@ -162,6 +162,10 @@ def _hint(m: media.Moment) -> str:
         return "the user typed on the keyboard. Copy the new text in the blue outline letter by letter."
     if m.kind == "shortcut":
         return f"the user pressed {m.keys}."
+    if m.extra.get("keyboard"):
+        return ("the mouse did not move since the previous step, so the user most likely used the keyboard. If new text "
+                "appeared in the blue outline, they typed it: copy it letter by letter. Otherwise they pressed a key "
+                "such as Enter, Tab or Escape, or a shortcut. Describe what it did. Do not say they clicked.")
     if m.x is not None:
         return ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, "
                 "so that is most likely the control the user clicked.")
@@ -176,7 +180,8 @@ def _hint(m: media.Moment) -> str:
 def _how(m: media.Moment) -> str:
     return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
             "typing": "typed text", "shortcut": f"pressed {m.keys}",
-            "change": "probably a click" if m.x is not None else "input unknown"}[m.kind]
+            "change": "keyboard" if m.extra.get("keyboard") else
+            "probably a click" if m.x is not None else "input unknown"}[m.kind]
 
 
 def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
@@ -301,24 +306,38 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if not all(_same_action(a["m"], b["m"]) or _from_menu(a, b) for a, b in zip(group, group[1:], strict=False)):
             continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
-        out.append(_step(w, group))
+        out.append((w, group))
     for n in notes:
         if n["n"] not in used:
-            out.append(_step({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
-                              "caption": n["title"]}, [n]))
-    return sorted(out, key=lambda s: s["start"])
+            out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
+                         "caption": n["title"]}, [n]))
+    return [_step(w, group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
 
 
 def _same_action(a: media.Moment, b: media.Moment) -> bool:
     """Clicking a field then typing, or opening a list then choosing from it, is one step. Clicks far apart are not."""
-    typed = b.kind in ("typing", "shortcut") or (b.kind == "change" and b.end - b.t > 1.2)
+    typed = b.kind in ("typing", "shortcut") or b.extra.get("keyboard") or (b.kind == "change" and b.end - b.t > 1.2)
     return typed or b.t - a.end < 2.0
 
 
 def _from_menu(a: dict, b: dict) -> bool:
     """Opening a menu and choosing from it reads best as one step."""
-    opened = re.search(r"\b(menu|submenu|drop-?down)\b", f"{a['what_changed']} {a['title']}".lower())
-    return bool(opened) and b["m"].x is not None and b["m"].t - a["m"].end < 8
+    opened = re.search(r"\b(re)?open\w*\b.*\b(menu|submenu|drop-?down)\b", f"{a['what_changed']} {a['title']}".lower())
+    clicked = b["m"].x is not None and b["m"].kind in ("click", "change") and not b["m"].extra.get("keyboard")
+    return bool(opened) and clicked and b["m"].t - a["m"].end < 8
+
+
+def _join_menus(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
+    """The writer often leaves "open the menu" as a step of its own."""
+    out: list[tuple[dict, list[dict]]] = []
+    for w, notes in steps:
+        if out and _from_menu(out[-1][1][-1], notes[0]):
+            first, before = out.pop()
+            opening = re.split(r"(?<=[.!])\s", first["instruction"].strip())[0]
+            w = {**w, "instruction": f"{opening} {w['instruction'].strip()}", "tip": w["tip"] or first["tip"]}
+            notes = before + notes
+        out.append((w, notes))
+    return out
 
 
 def _title(text: str, notes: list[dict]) -> str:
@@ -338,7 +357,7 @@ def _step(w: dict, notes: list[dict]) -> dict:
     if len(notes) > 1 and _from_menu(notes[-2], notes[-1]):
         lead = ms[-1]  # the open menu, with the chosen item marked
     # A small change after a pointer move is usually typing into the field that was clicked.
-    typed = lead.kind == "change" and lead.end - lead.t > 1.2
+    typed = lead.kind == "change" and (lead.extra.get("keyboard") or lead.end - lead.t > 1.2)
     click = lead.x is not None and not typed
     # After typing, still point at the field that was clicked.
     at = lead if click else clicks[-1] if clicks else None

@@ -164,6 +164,12 @@ def test_separate_clicks_are_never_merged_into_one_step():
     assert len(chosen) == 1
     menu = pipeline._assemble([written(1, 2)], [note(1, 3, changed="Opened the File menu."), note(2, 7)])
     assert len(menu) == 1 and menu[0]["shot_t"] == 6.7  # the open menu, not the closed one
+    left = pipeline._assemble([written(1), written(2), written(3)],
+                              [note(1, 3, changed="Opened the File menu."), note(2, 7), note(3, 12)])
+    assert len(left) == 2 and left[0]["start"] == 3 and left[0]["instruction"] == "Everything Everything"
+    after_key = note(2, 7, "change")
+    after_key["m"].extra["keyboard"] = True
+    assert len(pipeline._assemble([written(1), written(2)], [note(1, 3, changed="Opened the File menu."), after_key])) == 2
 
 
 def test_titles_are_sentence_case_but_keep_names_from_the_screen():
@@ -194,3 +200,9 @@ def test_only_small_unnarrated_changes_can_be_dropped():
     assert not pipeline._ignorable(small, False, "Now I open the menu")
     assert not pipeline._ignorable(page, False, "")
     assert not pipeline._ignorable(media.Moment(1, 1, "click", weight=0.0), False, "")
+
+
+def test_many_frames_can_be_picked_from_a_long_recording(clip, tmp_path):
+    out = tmp_path / "v.mp4"
+    media.normalise(clip, out, None, None, lambda p: None)
+    assert [i for i, _ in media.pointer.frames(out, 100, list(range(0, 800, 2)), (64, 36))] == list(range(0, 800, 2))

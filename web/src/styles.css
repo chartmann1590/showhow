@@ -84,7 +84,7 @@ progress::-webkit-progress-bar { background: var(--line) } progress::-webkit-pro
 .legal { max-width: 720px; margin: 0 auto; padding: 26px 20px 0; line-height: 1.65 } .legal h1 { margin: 40px 0 6px } .legal h2 { margin: 38px 0 8px; scroll-margin-top: 20px } .legal p, .legal ul { margin: 0 0 14px } .legal ul { padding-left: 20px } .legal li { margin: 5px 0 }
 .legal nav { margin: 22px 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px } .legal nav ol { margin: 8px 0 0; padding-left: 22px; columns: 2; column-gap: 30px }
 .table-wrap { overflow-x: auto; margin: 0 0 16px } .legal table { width: 100%; border-collapse: collapse } .legal th, .legal td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line) } @media (max-width: 560px) { .legal nav ol { columns: 1 } }
-.setup { margin: 0; padding-left: 20px } .setup li { margin: 0 0 14px; line-height: 1.55 } .setup li > div { margin-top: 8px }
+.setup { list-style: decimal; margin: 0; padding-left: 20px } .setup li { margin: 0 0 14px; line-height: 1.55 } .setup li > div { margin-top: 8px }
 .small-print { font-size: .9rem; margin-top: 18px }
 .center-page { min-height: 72vh; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center } .center-page.small { min-height: 30vh } .center-page > p { max-width: 46ch }
 .narrow { width: min(420px, calc(100vw - 48px)); text-align: left } .narrow h1 { font-size: 1.5rem }

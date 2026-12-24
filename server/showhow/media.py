@@ -230,7 +230,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 spots = pointer.blobs(now) if apart else []
                 if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
                     travelling = True
-                    if moves is not None and (len(moves) < 400 or i % 5 == 0):
+                    if moves is not None:
                         moves.append((i - 1, [(b[0] / W, b[1] / H, b[2] / W, b[3] / H) for b in spots]))
                 fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
                 left = bool(pos) and bool(now[_around(pos)].any())
@@ -331,17 +331,20 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
     sprites = pointer.learn(video, FPS, moves[::max(1, len(moves) // 60)], size)
     if not sprites:
         return changes
-    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in (1, 2)}
+    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(1, 6)}
     spots = {i: pointer.locate(frame, sprites) for i, frame in pointer.frames(video, FPS, list(wanted), size)}
 
     def near(a, b, by: float) -> bool:
-        return bool(a and b) and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
+        return bool(a and b) and b[0] is not None and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
 
-    out = []
+    travels = [i for i, _ in moves]
+    out: list[Moment] = []
     for c in changes:
-        at = {i: spots.get(max(0, i - 1)) for i in c.extra["jumps"]}
+        # The pointer can change shape or vanish for an instant as it clicks, so look back a little.
+        seen = {i: next((k for k in range(1, 5) if spots.get(i - k)), 1) for i in c.extra["jumps"]}
+        at = {i: spots.get(max(0, i - k)) for i, k in seen.items()}
         # Things light up as the pointer passes over them. A click lands while it is still.
-        still = [i for i in at if not at[i] or near(at[i], spots.get(max(0, i - 2)), 0.004)]
+        still = [i for i in at if not at[i] or near(at[i], spots.get(max(0, i - seen[i] - 1)), 0.004)]
         jumps = still if any(at[i] for i in still) else list(at)[-1:]
         parts: list[tuple[int, tuple | None]] = []
         for i in jumps:
@@ -356,9 +359,15 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
         for k, (i, spot) in enumerate(parts):
             t = i / FPS
             end = c.end if k == len(parts) - 1 else max(t, parts[k + 1][0] / FPS - 0.3)
-            m = Moment(t if spot or k else c.t, max(end, t), "change", x=c.x, y=c.y, weight=c.weight, box=c.box)
+            m = Moment(t if spot or k else c.t, max(end, t), "change", weight=c.weight, box=c.box)
             if spot:
                 m.x, m.y = spot
+            if out:
+                # Nothing was clicked elsewhere, so the keyboard did it: typing, Enter, Tab, a shortcut.
+                rested = not any(out[-1].t * FPS < j <= i for j in travels)
+                m.extra["keyboard"] = near(spot, (out[-1].x, out[-1].y), 0.004) if spot and out[-1].x is not None else rested
+                if m.extra["keyboard"] and not spot:
+                    m.x, m.y = out[-1].x, out[-1].y
             out.append(m)
     return out
 

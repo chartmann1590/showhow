@@ -34,6 +34,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t showhow .
       - run: |
-          docker run -d --name s -p 8080:8080 showhow
+          docker run -d --name showhow -p 8080:8080 showhow
           for i in $(seq 20); do curl -fs localhost:8080/api/health && exit 0; sleep 1; done
-          docker logs s; exit 1
+          docker logs showhow; exit 1

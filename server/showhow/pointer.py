@@ -49,13 +49,27 @@ def blobs(mask: np.ndarray, gap: int = 3) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def _any_of(wanted: list[int]) -> str:
+    """An ffmpeg expression that picks these frames. Nested in pairs, as ffmpeg refuses more than 100 levels."""
+    runs: list[list[int]] = []
+    for i in wanted:
+        if runs and i == runs[-1][1] + 1:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    terms = [f"between(n\\,{a}\\,{b})" for a, b in runs]
+    while len(terms) > 1:
+        terms = [f"({'+'.join(terms[i:i + 2])})" for i in range(0, len(terms), 2)]
+    return terms[0]
+
+
 def frames(video: Path, fps: int, wanted: list[int], size: tuple[int, int]):
     """Yield (index, grey frame) for some frames of the video resampled to `fps`, in one pass."""
     wanted = sorted(set(wanted))
     if not wanted:
         return
     w, h = size
-    pick = "+".join(f"eq(n\\,{i})" for i in wanted)
+    pick = _any_of(wanted)
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video), "-vf",
                           f"fps={fps},select='{pick}',scale={w}:{h}:flags=area,format=gray", "-fps_mode", "passthrough",
                           "-frames:v", str(len(wanted)), "-f", "rawvideo", "pipe:1"],
