@@ -7,9 +7,9 @@ cd "$(dirname "$0")/.."
 [ -f web/dist/index.html ] || { echo "web/dist is missing. Build it first: cd web && npm ci && npm run build"; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
-if ! command -v ffmpeg >/dev/null || ! python3 -c 'import ensurepip' 2>/dev/null || ! ldconfig -p | grep -q libpangoft2; then
+if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null || ! python3 -c 'import ensurepip' 2>/dev/null || ! ldconfig -p | grep -q libpangoft2; then
   apt-get update -qq
-  apt-get install -y -qq ffmpeg python3-venv libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-color-emoji
+  apt-get install -y -qq ffmpeg tesseract-ocr python3-venv libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-color-emoji
 fi
 id showhow >/dev/null 2>&1 || useradd --system --home /var/lib/showhow --shell /usr/sbin/nologin showhow
 install -d -o showhow -g showhow -m 750 /var/lib/showhow

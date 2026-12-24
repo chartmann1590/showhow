@@ -14,14 +14,18 @@
 
 - Do the task at a normal pace and pause for a second after each action.
 - Close anything private first. What is on screen ends up in screenshots.
-- Record one task at a time. Three short guides beat one long one.
+- Record one task at a time when you can. Three short guides are easier to follow than one long one.
 - Say why you're doing something if you narrate. The reasons end up in the guide.
 
 ## While it works
 
-Showhow prepares the video, listens to narration, finds the key moments, looks at each one, writes the guide and adds captions. You can close the page. Turn on **Settings → Notifications** to hear when it's done. On an iPhone or iPad, add Showhow to the Home Screen first.
+Showhow prepares the video, listens to narration, finds the key moments, looks at each one, writes the guide and adds captions. You can close the page. Turn on **Settings → Notifications** to hear when it's done. The page shows about how much time is left. A few minutes of recording take around ten minutes, and an hour or more can take several hours. It keeps going if you close the page, and picks up where it was after a restart.
+
+On an iPhone or iPad, add Showhow to the Home Screen first.
 
 ## Edit
+
+Long guides are divided into sections, with a contents list at the top. While editing, change a section heading on the step where it starts, or empty it to remove it.
 
 Choose **Edit** to change any text, reorder, add or delete steps. To replace a screenshot, move the video to the right moment and choose **Use the current video frame**. Wrap words in `**two stars**` to make them bold.
 

@@ -8,6 +8,7 @@ flowchart LR
   D[Desktop app] -->|video + clicks| S
   S[Showhow server<br>FastAPI, SQLite] --> P[Pipeline]
   P --> F[ffmpeg]
+  P --> O[Tesseract OCR]
   P --> W[whisper.cpp]
   P --> V[Vision model<br>Ollama]
   P --> T[Text model<br>Ollama]
@@ -24,16 +25,22 @@ flowchart LR
 
 ## The pipeline
 
-Recordings are processed one at a time by a worker thread in `pipeline.py`. A job interrupted by a restart starts over.
+Recordings are processed one at a time by a worker thread in `pipeline.py`. Every answer from the AI is saved as it arrives, so a job interrupted by a restart or an AI outage continues where it stopped.
 
 1. **Prepare.** The upload is converted to a constant-rate H.264 MP4, cropped to the chosen area, then deleted. Screen capture sends no frames while nothing moves, so the last picture is held until the time the recorder says it stopped.
-2. **Listen.** If there's audible sound, whisper.cpp transcribes it with timings.
-3. **Find moments.** Small greyscale frames are compared with the last *settled* frame, so slow changes such as typing add up. Clicks from the desktop app are exact. Without them, the pointer is tracked: when only the pointer moves, two small blobs change, where it was and where it is. Its position when the screen changes shows what was clicked.
-4. **Look.** For each moment the vision model gets one composed picture: a close-up before with the click circled, a close-up after, and the whole screen after. Vision models rescale their input to about a megapixel, so one sheet is twice as fast as two screenshots and keeps small labels readable.
-5. **Write.** The text model writes the overview, then merges and polishes steps in batches. It must say which notes each step came from. Unknown or repeated numbers are ignored and skipped notes are put back, so it can't invent or silently lose a step. Timings, screenshots and highlights always come from the recording.
+2. **Listen.** If there's audible sound, whisper.cpp transcribes it with timings. Long narration is cut at quiet spots into pieces of about eight minutes.
+3. **Find moments.** Small greyscale frames are compared with the last *settled* frame, so slow changes such as typing add up. Clicks from the desktop app are exact. Without them, the pointer is tracked: when only the pointer moves, two small blobs change, where it was and where it is. Its position when the screen changes shows what was clicked. Closely related moments are joined, such as clicking a field and typing in it. Long recordings get up to nine moments per minute, and what doesn't fit is joined to its neighbour, never dropped.
+4. **Look.** For each moment the vision model gets one composed picture: a close-up before with the click circled, a close-up after, and the whole screen after. Vision models rescale their input to about a megapixel, so one sheet is twice as fast as two screenshots and keeps small labels readable. Typing gets its own kind of sheet: the same strip of the screen before and after, enlarged. What was typed is also read with Tesseract, because small vision models notice that something was typed but miss parts of it. In recordings with more than 150 moments, plain typing that was read with certainty skips the vision model.
+5. **Write.** The text model writes the overview, then merges and polishes steps in batches. It must say which notes each step came from. Unknown or repeated numbers are ignored and skipped notes are put back, so it can't invent or silently lose a step. Timings, screenshots and highlights always come from the recording, and typed text that the writer leaves out is put back. Guides of 25 steps or more are divided into titled sections. With more than 60 moments the smaller vision model does the writing, which is over twice as fast on a small GPU.
 6. **Caption.** Captions are written as VTT and SRT and rendered into a bar added below the video.
 
 All model output is requested as JSON against a schema.
+
+### Long recordings
+
+A 91-minute 1080p recording with 516 moments was used to test the limits, on a container with 4 cores and 2.5 GB of memory. Without the AI, conversion took 13 minutes and everything else 34. Memory peaked near 600 MB, its 267-page PDF took a minute, and the guide used 650 MB of disk. The AI adds about 13 seconds per moment on a 6 GB GPU.
+
+Large PDFs are made in the background and the browser asks until they are ready, because proxies such as Cloudflare end requests that stay silent for about 100 seconds.
 
 ## Data
 
