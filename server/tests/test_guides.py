@@ -144,3 +144,19 @@ def test_downloads_list_the_newest_installers(admin, new_client):
     assert names == {"Showhow-1.10.0-win-x64.exe", "Showhow-1.10.0-mac-arm64.dmg"}
     assert guest.get("/api/downloads/notes.txt").status_code == 404
     assert guest.get("/api/downloads/..%2fshowhow.db").status_code == 404
+
+
+def test_separate_clicks_are_never_merged_into_one_step():
+    def note(n, t, kind="click"):
+        m = media.Moment(t, t + 0.5, kind, x=0.5, y=0.5, before=t - 0.3, after=t + 0.7)
+        return {"n": n, "title": f"Step {n}", "instruction": f"Do {n}", "m": m}
+
+    def written(*ids):
+        return {"from": list(ids), "title": "All of it", "instruction": "Everything", "result": "", "tip": "", "caption": ""}
+
+    apart = pipeline._assemble([written(1, 2)], [note(1, 3), note(2, 6.5)])
+    assert [s["title"] for s in apart] == ["Step 1", "Step 2"]
+    typing = pipeline._assemble([written(1, 2)], [note(1, 3), note(2, 6.5, "typing")])
+    assert [s["title"] for s in typing] == ["All of it"]
+    chosen = pipeline._assemble([written(1, 2)], [note(1, 3), note(2, 4.6)])
+    assert len(chosen) == 1

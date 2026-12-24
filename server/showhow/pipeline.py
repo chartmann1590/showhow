@@ -271,13 +271,22 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         ids = sorted({i for i in w["from"] if i in by_n and i not in used})
         if not ids:
             continue
+        group = [by_n[i] for i in ids]
+        if not all(_same_action(a["m"], b["m"]) for a, b in zip(group, group[1:], strict=False)):
+            continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
-        out.append(_step(w, [by_n[i] for i in ids]))
+        out.append(_step(w, group))
     for n in notes:
         if n["n"] not in used:
             out.append(_step({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                               "caption": n["title"]}, [n]))
     return sorted(out, key=lambda s: s["start"])
+
+
+def _same_action(a: media.Moment, b: media.Moment) -> bool:
+    """Clicking a field then typing, or opening a list then choosing from it, is one step. Clicks far apart are not."""
+    typed = b.kind in ("typing", "shortcut") or (b.kind == "change" and b.end - b.t > 1.2)
+    return typed or b.t - a.end < 2.0
 
 
 def _step(w: dict, notes: list[dict]) -> dict:
