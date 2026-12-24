@@ -27,7 +27,7 @@ flowchart LR
 
 Recordings are processed one at a time by a worker thread in `pipeline.py`. Every answer from the AI is saved as it arrives, so a job interrupted by a restart or an AI outage continues where it stopped.
 
-1. **Prepare.** The upload is converted to a constant-rate H.264 MP4, cropped to the chosen area, then deleted. Screen capture sends no frames while nothing moves, so the last picture is held until the time the recorder says it stopped.
+1. **Prepare.** A video from a YouTube link is fetched first, at up to 1080p. The upload is converted to a constant-rate H.264 MP4, cropped to the chosen area, then deleted. Screen capture sends no frames while nothing moves, so the last picture is held until the time the recorder says it stopped.
 2. **Listen.** If there's audible sound, whisper.cpp transcribes it with timings. Long narration is cut at quiet spots into pieces of about eight minutes.
 3. **Find moments.** Small greyscale frames are compared with the last *settled* frame, so slow changes such as typing add up. Clicks from the desktop app are exact. Without them, the pointer is tracked: when only the pointer moves, two small blobs change, where it was and where it is. Its position when the screen changes shows what was clicked. Closely related moments are joined, such as clicking a field and typing in it. Long recordings get up to nine moments per minute, and what doesn't fit is joined to its neighbour, never dropped.
 4. **Look.** For each moment the vision model gets one composed picture: a close-up before with the click circled, a close-up after, and the whole screen after. Vision models rescale their input to about a megapixel, so one sheet is twice as fast as two screenshots and keeps small labels readable. Typing gets its own kind of sheet: the same strip of the screen before and after, enlarged. What was typed is also read with Tesseract, because small vision models notice that something was typed but miss parts of it. In recordings with more than 150 moments, plain typing that was read with certainty skips the vision model.
@@ -52,6 +52,7 @@ Large PDFs are made in the background and the browser asks until they are ready,
 - Sign-in and pairing attempts are rate limited. Cross-site writes are refused by checking `Origin`.
 - Desktop pairing follows the device authorization pattern (RFC 8628): the app never handles a password, each code works once and expires in ten minutes. The desktop token is encrypted with the system keychain.
 - SSO uses PKCE, state and nonce, and verifies the ID token's signature, issuer and audience.
+- YouTube links are reduced to the video's id, and the address is rebuilt from it, so a link can't point the server at anything else. The fetcher (yt-dlp) runs as a separate process without the server's settings, and never signs in. A weekly timer keeps it up to date.
 - Uploads must be real WebM, MP4 or MOV files. The container format is pinned, so a crafted playlist can't make ffmpeg read other files.
 - Guides belong to one person. Requests for someone else's return *not found*, for admins too. A share link exposes one guide and only the screenshots it still uses.
 - Push messages are only sent to known browser push services.
