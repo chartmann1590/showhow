@@ -1,0 +1,316 @@
+"""Turns an uploaded recording into a guide. One job at a time, resumable after a restart."""
+import json
+import secrets
+import shutil
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from . import ai, db, media, notify
+from .config import config
+
+_wake = threading.Event()
+_stop = threading.Event()
+# Share of the progress bar each stage takes.
+STAGES = {"converting": (0.00, 0.15), "listening": (0.15, 0.20), "finding": (0.20, 0.27), "watching": (0.27, 0.75),
+          "writing": (0.75, 0.90), "captioning": (0.90, 1.00)}
+
+
+def folder(rec_id: str) -> Path:
+    return config.rec_dir / rec_id
+
+
+def enqueue(rec_id: str) -> None:
+    db.update(rec_id, status="queued", stage="", progress=0, error=None)
+    _wake.set()
+
+
+def start() -> threading.Thread:
+    db.run("UPDATE recordings SET status='queued' WHERE status='processing'")
+    _stop.clear()
+    t = threading.Thread(target=_loop, name="pipeline", daemon=True)
+    t.start()
+    return t
+
+
+def stop() -> None:
+    _stop.set()
+    _wake.set()
+
+
+def _loop() -> None:
+    while not _stop.is_set():
+        job = db.one("SELECT * FROM recordings WHERE status='queued' ORDER BY updated LIMIT 1")
+        if not job:
+            _sweep()
+            _wake.wait(20)
+            _wake.clear()
+            continue
+        try:
+            process(job)
+        except Deleted:
+            shutil.rmtree(folder(job["id"]), ignore_errors=True)
+        except Exception as exc:
+            traceback.print_exc()
+            known = isinstance(exc, (media.MediaError, ai.AIError))
+            message = str(exc) if known else "Something went wrong while making this guide. Try again."
+            db.update(job["id"], status="failed", error=message)
+            notify.send(job["user_id"], "failed", "Your guide needs attention", f"{job['title']}: {message}", job["id"])
+
+
+def _sweep() -> None:
+    """Drop uploads that were abandoned more than two days ago."""
+    for r in db.rows("SELECT id FROM recordings WHERE status='uploading' AND updated<?", time.time() - 2 * 86400):
+        shutil.rmtree(folder(r["id"]), ignore_errors=True)
+        db.run("DELETE FROM recordings WHERE id=?", r["id"])
+
+
+class Deleted(Exception):
+    pass
+
+
+class Progress:
+    def __init__(self, rec_id: str):
+        self.id, self.last, self.stage = rec_id, 0.0, ""
+
+    def __call__(self, stage: str, fraction: float = 0.0) -> None:
+        now = time.time()
+        if stage == self.stage and now - self.last < 0.7:
+            return
+        if not db.one("SELECT 1 FROM recordings WHERE id=?", self.id):
+            raise Deleted
+        self.last, self.stage = now, stage
+        a, b = STAGES[stage]
+        db.update(self.id, status="processing", stage=stage, progress=round(a + (b - a) * fraction, 4))
+
+
+SHEET_W, PANEL_H = 1024, 408
+
+
+def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None) -> Image.Image:
+    """Cut a region out at full resolution, with some surroundings, sized for half the sheet."""
+    w, h = SHEET_W // 2 - 4, PANEL_H
+    cx, cy = (box[0] + box[2] / 2) * im.width, (box[1] + box[3] / 2) * im.height
+    scale = max(1.0, box[2] * im.width * 1.15 / w, box[3] * im.height * 1.15 / h)
+    scale = min(scale, im.width / w, im.height / h) if min(im.width / w, im.height / h) >= 1 else 1.0
+    cw, ch = min(im.width, w * scale), min(im.height, h * scale)
+    x, y = min(max(0, cx - cw / 2), im.width - cw), min(max(0, cy - ch / 2), im.height - ch)
+    part = im.crop((int(x), int(y), int(x + cw), int(y + ch)))
+    if ring:
+        d = ImageDraw.Draw(part)
+        rx, ry, r = ring[0] * im.width - x, ring[1] * im.height - y, 24 * scale
+        d.ellipse([rx - r, ry - r, rx + r, ry + r], outline=(255, 40, 20), width=max(3, int(3 * scale)))
+    return part.resize((w, h), Image.LANCZOS) if part.size != (w, h) else part
+
+
+def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
+    """One picture with everything the vision model needs.
+
+    It rescales whatever it is given to about a megapixel, so two full screens cost twice the time and
+    still blur small labels. The sheet holds the whole screen afterwards plus two sharp close-ups.
+    """
+    b, a = Image.open(before).convert("RGB"), Image.open(after).convert("RGB")
+    full_h = min(round(SHEET_W * a.height / a.width), 640)
+    full = a.resize((round(full_h * a.width / a.height), full_h), Image.LANCZOS)
+    sheet = Image.new("RGB", (SHEET_W, full_h + PANEL_H + 48), "white")
+    d = ImageDraw.Draw(sheet)
+    font = ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 17)
+    click = m.x is not None
+    spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
+    changed = m.box if m.box and m.box[2] * m.box[3] < 0.6 else spot
+    top = PANEL_H + 24
+    d.text((6, 1), "BEFORE (close-up)", (190, 20, 0), font)
+    d.text((SHEET_W // 2 + 10, 1), "AFTER (close-up)", (0, 90, 160), font)
+    d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
+    sheet.paste(_closeup(b, spot, (m.x, m.y) if click else None), (0, 24))
+    sheet.paste(_closeup(a, changed), (SHEET_W // 2 + 4, 24))
+    sheet.paste(full, (0, top + 24))
+    sheet.save(dst, quality=92)
+    return dst
+
+
+def _hint(m: media.Moment) -> str:
+    if m.kind == "click":
+        verb = "double-clicked" if m.extra.get("double") else \
+            "right-clicked" if m.extra.get("button") == "right" else "clicked"
+        return f"the user {verb} the control inside the red circle in the BEFORE close-up."
+    if m.kind == "typing":
+        return "the user typed on the keyboard."
+    if m.kind == "shortcut":
+        return f"the user pressed {m.keys}."
+    if m.x is not None:
+        return ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, "
+                "so that is most likely the control the user clicked.")
+    b = m.box or [0, 0, 1, 1]
+    if b[2] * b[3] > 0.5:
+        return "most of the screen changed."
+    side = "left" if b[0] + b[2] / 2 < 0.36 else "right" if b[0] + b[2] / 2 > 0.64 else "centre"
+    level = "top" if b[1] + b[3] / 2 < 0.36 else "bottom" if b[1] + b[3] / 2 > 0.64 else "middle"
+    return f"the screen changed around the {level} {side}. The exact input was not captured, so work it out from the pictures."
+
+
+def _how(m: media.Moment) -> str:
+    return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
+            "typing": "typed text", "shortcut": f"pressed {m.keys}",
+            "change": "probably a click" if m.x is not None else "input unknown"}[m.kind]
+
+
+def process(job: dict) -> None:
+    rec_id, path = job["id"], folder(job["id"])
+    began, step = time.time(), Progress(rec_id)
+    events = json.loads(job["events"] or "[]")
+    crop = json.loads(job["crop"]) if job["crop"] else None
+    raw, video = path / "raw.bin", path / "video.mp4"
+
+    # 1. A clean, seekable video. The upload is deleted once this exists.
+    if raw.exists():
+        step("converting")
+        tmp = path / "video.tmp.mp4"
+        media.normalise(raw, tmp, crop, job["duration"], lambda p: step("converting", p))
+        tmp.replace(video)
+        raw.unlink()
+    if not video.exists():
+        raise media.MediaError("The recording is missing. Record it again.")
+    info = media.probe(video, "mov")
+    db.update(rec_id, duration=info["duration"], width=info["width"], height=info["height"])
+    media.frame(video, min(1.0, info["duration"] / 2), path / "poster.jpg", 960)
+
+    # 2. Narration, when there is any.
+    speech = []
+    step("listening")
+    if info["audio"] and config.whisper_url:
+        wav = path / "audio.wav"
+        try:
+            if media.extract_audio(video, wav):
+                speech = ai.transcribe(wav)
+        except Exception as exc:  # a guide without narration is still a good guide
+            print(f"pipeline: narration skipped for {rec_id}: {exc}", flush=True)
+        finally:
+            wav.unlink(missing_ok=True)
+    db.update(rec_id, transcript=speech)
+
+    # 3. The moments that matter.
+    step("finding")
+    moments = media.find_moments(video, info["duration"], events, config.max_steps, lambda p: step("finding", p))
+    if not moments:
+        mid = info["duration"] / 2
+        moments = [media.Moment(mid, mid, "change", before=0.0, after=mid)]
+
+    # 4. Look at each one.
+    tmpdir = path / "tmp"
+    tmpdir.mkdir(exist_ok=True)
+    notes, previous = [], ""
+    try:
+        for i, m in enumerate(moments):
+            step("watching", i / len(moments))
+            before = media.frame(video, m.before, tmpdir / "before.jpg")
+            after = media.frame(video, m.after, tmpdir / "after.jpg")
+            sheet = _sheet(before, after, m, tmpdir / "sheet.jpg")
+            nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
+            said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
+            seen = ai.look(sheet, _hint(m), previous, said)
+            if m.kind == "change" and not seen["useful"] and len(moments) > 1:
+                continue
+            notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
+            previous = seen["title"]
+        if not notes:
+            raise media.MediaError("Nothing seemed to happen in this recording. Record the task again and try once more.")
+
+        # 5. Write it up.
+        step("writing")
+        ai.unload(config.vision_model)
+        told = " ".join(s["text"] for s in speech)
+        about = ai.overview(notes, told)
+        steps, size = [], 8
+        for i in range(0, len(notes), size):
+            step("writing", (i + 1) / (len(notes) + 1))
+            batch = notes[i:i + size]
+            steps += _assemble(ai.refine(batch, about["title"], steps[-1]["title"] if steps else ""), batch)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        ai.unload(config.text_model, config.vision_model)
+
+    shots = path / "shots"
+    shutil.rmtree(shots, ignore_errors=True)
+    shots.mkdir()
+    for s in steps:
+        s["shot"] = take_shot(rec_id, s["id"], s["shot_t"])
+    doc = {**about, "apps": list(dict.fromkeys(n["app"] for n in notes if n["app"]))[:6], "steps": steps}
+
+    # 6. Captions and the finished video.
+    step("captioning")
+    media.write_subtitles(doc, info["duration"], path)
+    media.captioned_video(video, path / "captioned.mp4", doc, events, info, lambda p: step("captioning", p))
+    step("captioning", 1)
+    title = job["title"] if db.get_setting(f"named:{rec_id}") else about["title"]
+    doc["title"] = title
+    rev = (db.one("SELECT rev FROM recordings WHERE id=?", rec_id) or {"rev": 0})["rev"] + 1
+    db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, error=None, rev=rev, video_rev=rev)
+    print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
+    notify.send(job["user_id"], "ready", "Your guide is ready", f"{title}, {len(steps)} step{'s' * (len(steps) != 1)}", rec_id)
+
+
+def take_shot(rec_id: str, step_id: str, t: float) -> str:
+    name = f"{step_id}-{int(t * 1000)}.jpg"
+    dst = folder(rec_id) / "shots" / name
+    dst.parent.mkdir(exist_ok=True)
+    if not dst.exists():
+        media.frame(folder(rec_id) / "video.mp4", t, dst)
+    return name
+
+
+def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
+    """Tie the written steps back to real moments. Every note is used exactly once, whatever the model says."""
+    by_n = {n["n"]: n for n in notes}
+    used: set[int] = set()
+    out = []
+    for w in written:
+        ids = sorted({i for i in w["from"] if i in by_n and i not in used})
+        if not ids:
+            continue
+        used.update(ids)
+        out.append(_step(w, [by_n[i] for i in ids]))
+    for n in notes:
+        if n["n"] not in used:
+            out.append(_step({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
+                              "caption": n["title"]}, [n]))
+    return sorted(out, key=lambda s: s["start"])
+
+
+def _step(w: dict, notes: list[dict]) -> dict:
+    ms = [n["m"] for n in notes]
+    clicks = [m for m in ms if m.x is not None]
+    # A click is clearest just before it lands; typing and other changes are clearest once finished.
+    lead = clicks[0] if clicks and ms[-1].x is not None else ms[-1]
+    # A small change after a pointer move is usually typing into the field that was clicked.
+    typed = lead.kind == "change" and lead.end - lead.t > 1.2
+    click = lead.x is not None and not typed
+    # After typing, still point at the field that was clicked.
+    at = lead if click else clicks[-1] if clicks else None
+    box = lead.box if not at and lead.box and lead.box[2] * lead.box[3] < 0.35 else None
+    return {"id": secrets.token_hex(4), "title": w["title"].strip().rstrip("."), "instruction": w["instruction"].strip(),
+            "result": w["result"].strip(), "tip": w["tip"].strip(), "caption": (w["caption"] or w["title"]).strip().rstrip("."),
+            "start": round(ms[0].t, 2), "end": round(ms[-1].end, 2), "shot_t": round(lead.before if click else lead.after, 2),
+            "marker": [round(at.x, 4), round(at.y, 4)] if at else None,
+            "box": [round(float(v), 4) for v in box] if box else None}
+
+
+def rerender(rec_id: str) -> None:
+    """Rebuild captions and the captioned video after edits, in the background."""
+    def work() -> None:
+        rec = db.one("SELECT * FROM recordings WHERE id=?", rec_id)
+        try:
+            doc, path = json.loads(rec["doc"]), folder(rec_id)
+            info = {"width": rec["width"], "height": rec["height"], "duration": rec["duration"]}
+            media.captioned_video(path / "video.mp4", path / "captioned.mp4", doc, json.loads(rec["events"] or "[]"), info,
+                                  lambda p: db.run("UPDATE recordings SET progress=? WHERE id=?", p, rec_id))
+            db.run("UPDATE recordings SET stage='', progress=1, video_rev=? WHERE id=?", rec["rev"], rec_id)
+        except Exception:
+            traceback.print_exc()
+            db.run("UPDATE recordings SET stage='', progress=1 WHERE id=?", rec_id)
+
+    db.run("UPDATE recordings SET stage='rendering', progress=0 WHERE id=?", rec_id)
+    threading.Thread(target=work, daemon=True).start()

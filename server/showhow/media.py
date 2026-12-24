@@ -1,0 +1,404 @@
+"""ffmpeg work: checking uploads, normalising, finding moments, frames and the captioned video."""
+import json
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from PIL import ImageFont
+
+FONTS = Path(__file__).parent / "assets" / "fonts"
+SAFE = ["-protocol_whitelist", "file,pipe"]
+
+
+class MediaError(Exception):
+    """A problem worth showing to the person who uploaded the file."""
+
+
+def container_format(path: Path) -> str:
+    """Accept only real WebM/Matroska and MP4/MOV files.
+
+    ffmpeg also understands playlists that can point at other local files, so the
+    container is pinned from its magic bytes and never guessed.
+    """
+    with open(path, "rb") as f:
+        head = f.read(12)
+    if head[:4] == b"\x1aE\xdf\xa3":
+        return "matroska"
+    if head[4:8] == b"ftyp":
+        return "mov"
+    raise MediaError("That file isn't a WebM, MP4 or MOV video.")
+
+
+def _run(cmd: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
+    p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    if p.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} failed: " + p.stderr.decode("utf-8", "replace")[-600:])
+    return p
+
+
+def probe(path: Path, fmt: str) -> dict:
+    try:
+        out = _run(["ffprobe", "-v", "error", *SAFE, "-f", fmt, "-show_streams", "-show_format", "-of", "json",
+                    str(path)], 120)
+    except RuntimeError as exc:
+        raise MediaError("The video file is damaged or incomplete.") from exc
+    data = json.loads(out.stdout)
+    video = next((s for s in data["streams"] if s["codec_type"] == "video"), None)
+    if not video:
+        raise MediaError("There's no video in that file.")
+    return {"width": int(video["width"]), "height": int(video["height"]),
+            "audio": any(s["codec_type"] == "audio" for s in data["streams"]),
+            "duration": float(data["format"].get("duration") or 0)}
+
+
+def _ffmpeg_progress(cmd: list[str], total: float, on_progress, cwd: Path | None = None) -> None:
+    # stderr goes to a file so a chatty ffmpeg can't fill a pipe nobody is reading
+    with tempfile.TemporaryFile("w+", errors="replace") as err:
+        p = subprocess.Popen([cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]], cwd=cwd,
+                             stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, text=True)
+        try:
+            for line in p.stdout:
+                value = line.partition("=")[2].strip()
+                if line.startswith("out_time_us=") and total > 0 and value.lstrip("-").isdigit():
+                    on_progress(min(1.0, max(0.0, int(value) / 1e6 / total)))
+        except BaseException:
+            p.kill()
+            raise
+        finally:
+            code = p.wait()
+        if code != 0:
+            err.seek(0)
+            raise RuntimeError("ffmpeg failed: " + err.read()[-600:])
+
+
+def normalise(src: Path, dst: Path, crop: dict | None, length: float | None, on_progress) -> dict:
+    """Constant-rate H.264 MP4 that plays and seeks everywhere, cropped to the chosen area.
+
+    `length` is how long the recorder says it ran. Screen capture sends no frames while nothing
+    moves, so a file can end early; the last picture is held until the real end.
+    """
+    fmt = container_format(src)
+    info = probe(src, fmt)
+    filters = []
+    if crop:
+        # floor to even pixels and keep the rectangle inside the frame
+        w = max(16, int(info["width"] * crop["w"]) // 2 * 2)
+        h = max(16, int(info["height"] * crop["h"]) // 2 * 2)
+        x = min(int(info["width"] * crop["x"]), info["width"] - w)
+        y = min(int(info["height"] * crop["y"]), info["height"] - h)
+        filters.append(f"crop={w}:{h}:{max(0, x)}:{max(0, y)}")
+    filters += ["scale='trunc(iw*min(1,min(1920/iw,1200/ih))/2)*2':'trunc(ih*min(1,min(1920/iw,1200/ih))/2)*2'"
+                ":flags=lanczos", "fps=30", "format=yuv420p"]
+    length = max(length, info["duration"]) if length else None
+    if length:
+        filters.append(f"tpad=stop=-1:stop_mode=clone,trim=duration={length:.3f}")
+    cmd = ["ffmpeg", "-y", "-v", "error", *SAFE, "-f", fmt, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+           "-vf", ",".join(filters), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "60",
+           "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-af", "aresample=async=1:first_pts=0", "-map_metadata", "-1",
+           "-movflags", "+faststart", str(dst)]
+    if not info["audio"]:
+        i = cmd.index("-af")
+        del cmd[i:i + 2]
+    try:
+        _ffmpeg_progress(cmd, info["duration"] or length or 0, on_progress)
+    except RuntimeError as exc:
+        raise MediaError("The video couldn't be converted. It may be damaged or incomplete.") from exc
+    out = probe(dst, "mov")
+    if out["duration"] < 0.5:
+        raise MediaError("The recording is too short to turn into a guide.")
+    return out
+
+
+def extract_audio(video: Path, wav: Path) -> bool:
+    """Write 16 kHz mono speech audio. False when the track is effectively silent."""
+    _run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-vn", "-ar", "16000", "-ac", "1", str(wav)])
+    peak = 0
+    with open(wav, "rb") as f:
+        f.seek(44)
+        while block := f.read(1 << 20):
+            block = block[:len(block) // 2 * 2]
+            if block:
+                peak = max(peak, int(np.abs(np.frombuffer(block, "<i2").astype(np.int32)).max()))
+    return peak > 500
+
+
+def frame(video: Path, t: float, dst: Path, width: int | None = None) -> Path:
+    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0, t):.3f}", "-i", str(video), "-frames:v", "1"]
+    if width:
+        cmd += ["-vf", f"scale='min({width},iw)':-2"]
+    _run([*cmd, "-q:v", "2", str(dst)], 120)
+    if not dst.exists():
+        raise RuntimeError(f"no frame at {t:.2f}s")
+    return dst
+
+
+# -------------------------------------------------------------- finding moments
+@dataclass
+class Moment:
+    t: float                       # when the person acted
+    end: float                     # when the screen settled
+    kind: str                      # click | typing | shortcut | change
+    x: float | None = None         # pointer position, 0..1
+    y: float | None = None
+    box: list | None = None        # changed region x, y, w, h, 0..1
+    weight: float = 0.0            # how much of the screen changed
+    keys: str = ""
+    before: float = 0.0
+    after: float = 0.0
+    extra: dict = field(default_factory=dict)
+
+
+FPS, W, H = 8, 480, 270
+CHANGED = 0.0003   # share of the picture that must differ from the last settled frame
+STILL = 0.00006    # below this, neighbouring frames count as identical
+POINTER_MAX = 420  # pixels a moving pointer can disturb between two small frames
+
+
+def _grow(mask: np.ndarray, r: int) -> np.ndarray:
+    out = mask.copy()
+    for axis in (0, 1):
+        base = out.copy()
+        for k in range(1, r + 1):
+            for d in (k, -k):
+                moved = np.roll(base, d, axis)
+                edge = [slice(None), slice(None)]
+                edge[axis] = slice(0, k) if d > 0 else slice(-k, None)
+                moved[tuple(edge)] = False
+                out |= moved
+    return out
+
+
+def _spot(mask: np.ndarray) -> tuple[float, float] | None:
+    """Tip of a single compact blob, or None when the change is spread out."""
+    ys, xs = np.where(mask)
+    if len(xs) < 5 or np.ptp(xs) < 3 or np.ptp(ys) < 3 or np.ptp(xs) > 22 or np.ptp(ys) > 24:
+        return None
+    return (float(xs.min()) + 1.5) / W, (float(ys.min()) + 1.5) / H
+
+
+def _around(pointer: tuple[float, float]) -> tuple[slice, slice]:
+    x, y = int(pointer[0] * W), int(pointer[1] * H)
+    return slice(max(0, y - 4), y + 14), slice(max(0, x - 4), x + 12)
+
+
+def screen_changes(video: Path, duration: float, on_progress) -> list[Moment]:
+    """Group visual change into settled bursts, and follow the mouse pointer between them.
+
+    Each frame is compared with the last settled one, so slow changes such as typing add up instead
+    of being lost as noise. While only the pointer moves, two small blobs differ between neighbouring
+    frames: where it was and where it is. Removing the blob seen in the previous pair leaves its new
+    position, which tells us what was clicked when no input was captured.
+    """
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video), "-vf",
+                          f"fps={FPS},scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "pipe:1"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    ref = prev = last_mask = None
+    found: list[Moment] = []
+    start, quiet, i = None, 0, 0
+    pointer, moved, at_start = None, -9.0, None
+    try:
+        while len(raw := p.stdout.read(W * H)) == W * H:
+            cur = np.frombuffer(raw, np.uint8).reshape(H, W).astype(np.int16)
+            t = i / FPS
+            i += 1
+            if ref is None:
+                ref = prev = cur
+                continue
+            now = np.abs(cur - prev) > 16
+            n = int(now.sum())
+            quiet = quiet + 1 if n / now.size < STILL else 0
+            if 5 <= n <= POINTER_MAX:
+                fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
+                left = bool(pointer) and bool(now[_around(pointer)].any())
+                if pointer:
+                    fresh[_around(pointer)] = False
+                spot = _spot(fresh)
+                # A move always disturbs the old position. Carets and typed letters don't, so if track was
+                # lost, only a clear jump that continues the last motion counts.
+                trail = last_mask is not None and bool((now & last_mask).any())
+                far = spot and (not pointer or max(abs(spot[0] - pointer[0]) * W, abs(spot[1] - pointer[1]) * H) > 14)
+                if spot and (left or (trail and far)):
+                    pointer, moved = spot, t
+            mask = np.abs(cur - ref) > 16
+            if pointer:  # the pointer itself is not a change to the screen
+                mask[_around(pointer)] = False
+            total = float(mask.mean())
+            if total > CHANGED and start is None:
+                start, at_start = t, (pointer, moved)
+            elif total <= CHANGED:
+                start = None
+            if start is not None and (quiet >= 4 or t - start > 12):
+                ys, xs = np.where(mask)
+                x0, x1 = np.percentile(xs, [2, 98])
+                y0, y1 = np.percentile(ys, [2, 98])
+                m = Moment(start, t, "change", weight=total,
+                           box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
+                if at_start[0] and start - at_start[1] < 2.0:
+                    m.x, m.y = at_start[0]
+                found.append(m)
+                ref, start = cur, None
+            elif quiet >= 4 and start is None:
+                ref = cur  # settled with only the pointer moved
+            last_mask, prev = (now if n >= 5 else None), cur
+            if i % 80 == 0 and duration:
+                on_progress(min(1.0, t / duration))
+    finally:
+        p.stdout.close()
+        p.wait()
+    return found
+
+
+def find_moments(video: Path, duration: float, events: list[dict], limit: int, on_progress=lambda p: None) -> list[Moment]:
+    changes = screen_changes(video, duration, on_progress)
+    acts: list[Moment] = []
+    alone: list[Moment] = []
+    for e in sorted(events, key=lambda e: e["t"]):
+        t = e["t"]
+        if t >= duration:
+            continue
+        if e["type"] == "click":
+            if acts and acts[-1].kind == "click" and t - acts[-1].t < 0.6:
+                acts[-1].extra["double"] = True
+                continue
+            acts.append(Moment(t, t, "click", x=e["x"], y=e["y"], extra={"button": e.get("button", "left")}))
+        elif e["type"] in ("typing", "shortcut"):
+            acts.append(Moment(t, min(duration, e.get("end", t)), e["type"], keys=e.get("keys", "")))
+    # Changes nobody acted for: page loads, or recordings made without input tracking.
+    for c in changes:
+        cause = [a for a in acts if c.t - 3.0 <= a.t <= c.end + 0.3]
+        if cause:
+            cause[-1].weight = max(cause[-1].weight, c.weight)
+            cause[-1].box = cause[-1].box or c.box
+            cause[-1].end = max(cause[-1].end, min(c.end, cause[-1].t + 4))
+        else:
+            alone.append(c)
+    acts = sorted(acts + alone, key=lambda a: a.t)
+    if len(acts) > limit:
+        keep = sorted(acts, key=lambda a: (a.kind != "change", a.weight), reverse=True)[:limit]
+        acts = sorted(keep, key=lambda a: a.t)
+    for i, a in enumerate(acts):
+        nxt = acts[i + 1].t if i + 1 < len(acts) else duration
+        last = max(0.0, duration - 0.15)
+        a.before = max(0.0, a.t - (0.12 if a.kind == "click" else 0.35))
+        settled = a.end + 0.25 if a.kind != "click" else max(a.end, a.t + 0.9)
+        a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
+    return acts
+
+
+# --------------------------------------------------------------------- captions
+def _stamp(t: float, sep: str) -> str:
+    ms = int(round(max(0, t) * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d}{sep}{ms % 1000:03d}"
+
+
+def cues(doc: dict, duration: float) -> list[dict]:
+    """One caption per step, on screen from just before the action until the next one."""
+    steps = sorted((s for s in doc["steps"] if s.get("caption") and s.get("start") is not None),
+                   key=lambda s: s["start"])
+    out = []
+    for i, s in enumerate(steps):
+        start = 0.0 if i == 0 and s["start"] < 4 else max(0.0, s["start"] - 0.6)
+        end = max(0.0, steps[i + 1]["start"] - 0.65) if i + 1 < len(steps) else duration
+        read = max(3.0, len(s["caption"]) / 13 + 1.5)
+        end = min(end, max(s.get("end") or 0, s["start"]) + read)
+        if out and start < out[-1]["end"]:
+            start = out[-1]["end"]
+        if end - start < 0.4:
+            end = start + 0.4
+        end = min(end, duration)
+        if end > start:
+            out.append({"start": round(start, 3), "end": round(end, 3), "text": " ".join(s["caption"].split()),
+                        "n": doc["steps"].index(s) + 1})
+    return out
+
+
+def write_subtitles(doc: dict, duration: float, folder: Path) -> list[dict]:
+    items = cues(doc, duration)
+    vtt = ["WEBVTT", ""]
+    srt = []
+    for i, c in enumerate(items, 1):
+        text = c["text"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        vtt += [f"{_stamp(c['start'], '.')} --> {_stamp(c['end'], '.')}", text, ""]
+        srt += [str(i), f"{_stamp(c['start'], ',')} --> {_stamp(c['end'], ',')}", c["text"], ""]
+    (folder / "captions.vtt").write_text("\n".join(vtt), "utf-8")
+    (folder / "captions.srt").write_text("\n".join(srt), "utf-8")
+    return items
+
+
+def _ass_time(t: float) -> str:
+    cs = int(round(max(0, t) * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def _wrap(text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
+    lines, line = [], ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if line and font.getlength(trial) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return [*lines, line]
+
+
+def _circle(r: float) -> str:
+    k = 0.5523 * r
+    return (f"m {r:.0f} 0 b {r + k:.0f} 0 {2 * r:.0f} {r - k:.0f} {2 * r:.0f} {r:.0f} "
+            f"b {2 * r:.0f} {r + k:.0f} {r + k:.0f} {2 * r:.0f} {r:.0f} {2 * r:.0f} "
+            f"b {r - k:.0f} {2 * r:.0f} 0 {r + k:.0f} 0 {r:.0f} b 0 {r - k:.0f} {r - k:.0f} 0 {r:.0f} 0")
+
+
+INK, SIGNAL = "&H1F1712&", "&H1F4BFF&"  # ASS colours are BGR
+
+
+def captioned_video(src: Path, dst: Path, doc: dict, events: list[dict], info: dict, on_progress) -> None:
+    """Add a caption bar under the picture (nothing on screen gets covered) and ring each click."""
+    w, h = info["width"], info["height"]
+    bar = max(64, round(max(h * 0.12, w * 0.055) / 2) * 2)
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h + bar}", "WrapStyle: 2",
+             "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+             "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,"
+             "Alignment,MarginL,MarginR,MarginV,Encoding",
+             "Style: Base,Onest,20,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,7,0,0,0,1", "", "[Events]",
+             "Format: Layer,Start,End,Style,Text"]
+    r = bar * 0.26
+    pad = bar * 0.3
+    text_x = pad + r * 2 + bar * 0.24
+    for c in cues(doc, info["duration"]):
+        span = f"{_ass_time(c['start'])},{_ass_time(c['end'])},Base"
+        size = bar * 0.34
+        while True:
+            font = ImageFont.truetype(str(FONTS / "Onest-Medium.ttf"), max(8, int(size)))
+            wrapped = _wrap(c["text"], font, w - text_x - pad)
+            if len(wrapped) <= 2 or size < bar * 0.18:
+                break
+            size *= 0.92
+        # libass reads braces and backslashes as markup
+        text = r"\N".join(x.replace("\\", "/").replace("{", "(").replace("}", ")") for x in wrapped[:3])
+        cy = h + bar / 2
+        lines += [f"Dialogue: 1,{span},{{\\fad(120,0)\\pos({pad:.0f},{cy - r:.0f})\\1c{SIGNAL}\\p1}}{_circle(r)}",
+                  f"Dialogue: 2,{span},{{\\fad(120,0)\\an5\\pos({pad + r:.0f},{cy:.0f})\\fnOnest Bold\\b1"
+                  f"\\fs{r * (1.15 if c['n'] < 10 else 0.95):.0f}}}{c['n']}",
+                  f"Dialogue: 2,{span},{{\\fad(120,0)\\an4\\pos({text_x:.0f},{cy:.0f})\\fnOnest Medium"
+                  f"\\fs{size * 1.27:.0f}}}{text}"]
+    ring = max(16, h * 0.03)
+    for e in events:
+        if e["type"] == "click" and e["t"] < info["duration"]:
+            x, y = e["x"] * w, e["y"] * h
+            lines.append(f"Dialogue: 3,{_ass_time(e['t'] - 0.05)},{_ass_time(e['t'] + 0.6)},Base,"
+                         f"{{\\an5\\pos({x:.0f},{y:.0f})\\1a&HFF&\\bord{max(2, h / 270):.1f}\\3c{SIGNAL}"
+                         f"\\fscx45\\fscy45\\t(0,450,0.6,\\fscx100\\fscy100)\\fad(0,250)\\p1}}{_circle(ring)}")
+    folder = dst.parent
+    (folder / "captions.ass").write_text("\n".join(lines), "utf-8")
+    # Filter arguments use ':' and '\\' as syntax; running in the folder keeps the path plain.
+    fonts = str(FONTS).replace("\\", "/").replace(":", "\\:")
+    tmp = folder / "captioned.tmp.mp4"
+    vf = (f"pad={w}:{h + bar}:0:0:color=0x12171F,ass=captions.ass:fontsdir='{fonts}',format=yuv420p")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
+    _ffmpeg_progress(cmd, info["duration"], on_progress, cwd=folder)
+    tmp.replace(dst)
+

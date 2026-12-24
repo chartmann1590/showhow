@@ -1,0 +1,181 @@
+import { Laptop, MonitorDown, UserPlus } from 'lucide-react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
+import { ago, api, type User } from '../api'
+import { disablePush, enablePush, pushEnabled, pushSupported } from '../push'
+import { Dialog, Spinner, Switch, useSession, useTitle, useToast, useUser } from '../ui'
+
+const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string> }
+
+export function Settings() {
+  useTitle('Settings')
+  const user = useUser()
+  const tabs = ['You', 'Notifications', 'Devices', ...(user.role === 'admin' ? ['People', 'Sign-in', 'System'] : [])]
+  const [tab, setTab] = useState(() => tabs.find((t) => t.toLowerCase() === location.hash.slice(1)) ?? 'You')
+  return (
+    <div className="page settings">
+      <h1>Settings</h1>
+      <div className="settings-cols">
+        <nav aria-label="Settings sections">{tabs.map((t) => <button key={t} type="button" aria-current={t === tab ? 'page' : undefined} onClick={() => { setTab(t); history.replaceState(null, '', `#${t.toLowerCase()}`) }}>{t}</button>)}</nav>
+        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, System: <System /> }[tab]}</section>
+      </div>
+    </div>
+  )
+}
+
+function You() {
+  const user = useUser()
+  const { reload } = useSession()
+  const toast = useToast()
+  return (
+    <>
+      <form className="card stack" onSubmit={async (e) => { try { await api('/me', { method: 'PATCH', json: form(e) }); await reload(); toast('Saved') } catch (x) { toast((x as Error).message, true) } }}>
+        <h2>Profile</h2>
+        <label>Name<input name="name" defaultValue={user.name} required maxLength={80} /><small>Shown on the guides you export and share</small></label>
+        <label>Email<input value={user.email} disabled /></label>
+        <div><button className="btn primary">Save</button></div>
+      </form>
+      <form className="card stack" onSubmit={async (e) => { const el = e.currentTarget; const f = form(e); try { await api('/me/password', { json: f }); el.reset(); await reload(); toast('Password changed. Other devices were signed out.') } catch (x) { toast((x as Error).message, true) } }}>
+        <h2>{user.has_password ? 'Change password' : 'Add a password'}</h2>
+        {user.has_password && <label>Current password<input name="current" type="password" autoComplete="current-password" required /></label>}
+        <label>New password<input name="new" type="password" autoComplete="new-password" minLength={10} required /><small>10 characters or more</small></label>
+        <div><button className="btn">{user.has_password ? 'Change password' : 'Add password'}</button></div>
+      </form>
+    </>
+  )
+}
+
+function Notifications() {
+  const toast = useToast()
+  const [on, setOn] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { pushEnabled().then(setOn) }, [])
+  const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches
+  return (
+    <div className="card stack">
+      <h2>Notifications on this device</h2>
+      {!pushSupported() ? <p className="muted">{ios ? 'Add Showhow to your Home Screen from the Share menu, then open it from there to turn on notifications.' : 'This browser can\'t receive notifications.'}</p> : on === null ? <Spinner /> : (
+        <>
+          <Switch label="Tell me when a guide is ready" hint="Works even when Showhow is closed" checked={on} disabled={busy} onChange={async (v) => {
+            setBusy(true)
+            try { await (v ? enablePush() : disablePush()); setOn(v) } catch (e) { toast((e as Error).message, true) }
+            setBusy(false)
+          }} />
+          {on && <div><button type="button" className="btn" onClick={() => api('/push/test', { method: 'POST' }).then(() => toast('Test sent')).catch((e) => toast(e.message, true))}>Send a test</button></div>}
+        </>
+      )}
+    </div>
+  )
+}
+
+type Device = { id: number; kind: string; label: string; created: number; last_seen: number; current: boolean }
+function Devices() {
+  const toast = useToast()
+  const [list, setList] = useState<Device[] | null>(null)
+  const load = useCallback(() => { api<Device[]>('/me/sessions').then(setList).catch((e) => toast(e.message, true)) }, [toast])
+  useEffect(load, [load])
+  return (
+    <>
+      <div className="card row between"><div><h2>Desktop app</h2><p className="muted">For Windows and Mac. It notices clicks, so steps are more exact.</p></div><Link className="btn" to="/download"><MonitorDown size={17} aria-hidden />Get the app</Link></div>
+      <div className="card stack">
+        <h2>Signed in</h2>
+        {!list ? <Spinner /> : <ul className="rows">{list.map((d) => (
+          <li key={d.id}><Laptop size={20} aria-hidden /><span><b>{d.label}</b><small>{d.current ? 'This device' : `Last used ${ago(d.last_seen)}`}{d.kind === 'desktop' && ', desktop app'}</small></span>
+            {!d.current && <button type="button" className="btn small" onClick={() => api(`/me/sessions/${d.id}`, { method: 'DELETE' }).then(load).catch((e) => toast(e.message, true))}>Sign out</button>}</li>
+        ))}</ul>}
+      </div>
+    </>
+  )
+}
+
+type Person = User & { recordings: number }
+function People() {
+  const me = useUser()
+  const toast = useToast()
+  const [list, setList] = useState<Person[] | null>(null)
+  const [adding, setAdding] = useState(false)
+  const load = useCallback(() => { api<Person[]>('/admin/users').then(setList).catch((e) => toast(e.message, true)) }, [toast])
+  useEffect(load, [load])
+  const patch = (id: number, json: object) => api(`/admin/users/${id}`, { method: 'PATCH', json }).then(load).catch((e) => toast(e.message, true))
+  return (
+    <div className="card stack">
+      <div className="row between"><h2>People</h2><button type="button" className="btn" onClick={() => setAdding(true)}><UserPlus size={17} aria-hidden />Add person</button></div>
+      <p className="muted">Guides stay private to whoever recorded them, including from admins.</p>
+      {!list ? <Spinner /> : <ul className="rows">{list.map((p) => (
+        <li key={p.id} className={p.disabled ? 'off' : ''}><span><b>{p.name}</b><small>{p.email}, {p.recordings} guide{p.recordings === 1 ? '' : 's'}{p.disabled && ', turned off'}</small></span>
+          {p.id === me.id ? <small className="muted">You</small> : <>
+            <select aria-label={`Role for ${p.name}`} value={p.role} onChange={(e) => patch(p.id, { role: e.target.value })}><option value="member">Member</option><option value="admin">Admin</option></select>
+            <button type="button" className="btn small" onClick={() => patch(p.id, { disabled: !p.disabled })}>{p.disabled ? 'Turn on' : 'Turn off'}</button></>}</li>
+      ))}</ul>}
+      {adding && <Dialog title="Add a person" onClose={() => setAdding(false)}>
+        <form className="stack" onSubmit={async (e) => { try { await api('/admin/users', { json: form(e) }); setAdding(false); load(); toast('Added') } catch (x) { toast((x as Error).message, true) } }}>
+          <label>Name<input name="name" required maxLength={80} /></label>
+          <label>Email<input name="email" type="email" required /></label>
+          <label>Temporary password<input name="password" type="text" minLength={10} required autoComplete="off" /><small>Share it privately. They can change it in Settings.</small></label>
+          <footer><button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button><button className="btn primary">Add person</button></footer>
+        </form></Dialog>}
+    </div>
+  )
+}
+
+type Access = { allow_signup: boolean; password_login: boolean; enabled: boolean; name: string; issuer: string; client_id: string; has_secret: boolean; auto_create: boolean; allowed_domains: string; redirect_uris: string[] }
+const PRESETS: Record<string, [string, string]> = {
+  Authentik: ['https://auth.example.com/application/o/showhow', 'authentik'], Google: ['https://accounts.google.com', 'Google'],
+  'Microsoft Entra': ['https://login.microsoftonline.com/TENANT-ID/v2.0', 'Microsoft'], Keycloak: ['https://keycloak.example.com/realms/REALM', 'Keycloak'], Okta: ['https://YOUR-ORG.okta.com', 'Okta'],
+}
+function SignIn() {
+  const toast = useToast()
+  const [a, setA] = useState<Access | null>(null)
+  const [secret, setSecret] = useState('')
+  useEffect(() => { api<Access>('/admin/access').then(setA).catch((e) => toast(e.message, true)) }, [toast])
+  if (!a) return <Spinner />
+  const set = (p: Partial<Access>) => setA({ ...a, ...p })
+  return (
+    <form className="stack" onSubmit={async (e) => {
+      e.preventDefault()
+      const { has_secret: _h, redirect_uris: _r, ...rest } = a
+      try { setA(await api<Access>('/admin/access', { method: 'PUT', json: { ...rest, client_secret: secret || null } })); setSecret(''); toast('Saved') } catch (x) { toast((x as Error).message, true) }
+    }}>
+      <div className="card stack">
+        <h2>Single sign-on</h2>
+        <Switch label="Let people sign in with your identity provider" hint="Any OpenID Connect provider works" checked={a.enabled} onChange={(v) => set({ enabled: v })} />
+        <div className="chips" role="group" aria-label="Fill in an example">{Object.entries(PRESETS).map(([n, [issuer, name]]) => <button key={n} type="button" onClick={() => set({ issuer, name })}>{n}</button>)}</div>
+        <label>Button name<input value={a.name} onChange={(e) => set({ name: e.target.value })} maxLength={40} required /></label>
+        <label>Issuer URL<input value={a.issuer} onChange={(e) => set({ issuer: e.target.value })} placeholder="https://" /></label>
+        <label>Client ID<input value={a.client_id} onChange={(e) => set({ client_id: e.target.value })} autoComplete="off" /></label>
+        <label>Client secret<input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={a.has_secret ? 'Saved. Type to replace it.' : ''} autoComplete="new-password" /></label>
+        <label>Allowed email domains<input value={a.allowed_domains} onChange={(e) => set({ allowed_domains: e.target.value })} placeholder="example.com, example.org" /><small>Leave blank to allow any domain your provider signs in</small></label>
+        <Switch label="Create accounts on first sign-in" checked={a.auto_create} onChange={(v) => set({ auto_create: v })} />
+        <div className="field-note"><b>Redirect URLs to add at your provider</b>{a.redirect_uris.map((u) => <code key={u}>{u}</code>)}</div>
+      </div>
+      <div className="card stack">
+        <h2>Passwords</h2>
+        <Switch label="Allow signing in with a password" checked={a.password_login} onChange={(v) => set({ password_login: v })} />
+        <Switch label="Let anyone create an account" hint="Leave off if this server is on the internet" checked={a.allow_signup} onChange={(v) => set({ allow_signup: v })} />
+      </div>
+      <div><button className="btn primary">Save</button></div>
+    </form>
+  )
+}
+
+type Health = { ollama: boolean; vision: boolean; text: boolean; whisper: boolean | null; vision_model: string; text_model: string; disk_free: number; disk_total: number; queue: number }
+function System() {
+  const [h, setH] = useState<Health | null>(null)
+  const toast = useToast()
+  useEffect(() => { api<Health>('/admin/health').then(setH).catch((e) => toast(e.message, true)) }, [toast])
+  if (!h) return <Spinner />
+  const row = (name: string, ok: boolean | null, detail: string) => <li><i className={ok === null ? 'led' : ok ? 'led good' : 'led bad'} /><span><b>{name}</b><small>{detail}</small></span><small>{ok === null ? 'Not set up' : ok ? 'Working' : 'Not available'}</small></li>
+  return (
+    <div className="card stack">
+      <h2>System</h2>
+      <ul className="rows">
+        {row('AI server', h.ollama, 'Ollama')}
+        {row('Vision model', h.vision, `${h.vision_model}, watches each step`)}
+        {row('Writing model', h.text, `${h.text_model}, writes the guide`)}
+        {row('Narration', h.whisper, 'whisper.cpp, turns speech into text')}
+        {row('Storage', h.disk_free > 2 ** 30, `${(h.disk_free / 2 ** 30).toFixed(1)} GB free of ${(h.disk_total / 2 ** 30).toFixed(0)} GB`)}
+      </ul>
+      <p className="muted">{h.queue ? `${h.queue} recording${h.queue === 1 ? '' : 's'} being worked on` : 'No recordings waiting'}</p>
+    </div>
+  )
+}

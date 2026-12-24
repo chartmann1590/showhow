@@ -1,0 +1,36 @@
+# Using Showhow
+
+## Record
+
+**In the browser** (Chrome, Edge or Firefox on a computer): choose **Record**, pick what to share, and do the task after the countdown. *Part of the screen* lets you frame an area first. **Float the controls** keeps a small timer on top of other windows in Chrome and Edge. The recording uploads while you work, so stopping is quick.
+
+**In the desktop app**: pick a screen, window or area and press **Start recording**, or press `Alt+Shift+R` (`⌥⇧R` on a Mac) anywhere. The same shortcut finishes.
+
+**Already have a video?** Upload a WebM, MP4 or MOV from the Guides page.
+
+### Tips for better guides
+
+- Do the task at a normal pace and pause for a second after each action.
+- Close anything private first. What is on screen ends up in screenshots.
+- Record one task at a time. Three short guides beat one long one.
+- Say why you're doing something if you narrate. The reasons end up in the guide.
+
+## While it works
+
+Showhow prepares the video, listens to narration, finds the key moments, looks at each one, writes the guide and adds captions. You can close the page. Turn on **Settings → Notifications** to hear when it's done. On an iPhone or iPad, add Showhow to the Home Screen first.
+
+## Edit
+
+Choose **Edit** to change any text, reorder, add or delete steps. To replace a screenshot, move the video to the right moment and choose **Use the current video frame**. Wrap words in `**two stars**` to make them bold.
+
+If you change captions, the player updates at once. The downloadable captioned video needs a quick refresh: **Download → Update captioned video**.
+
+**Write it again** (in the ⋯ menu) reruns the AI and replaces your edits.
+
+## Share
+
+- **PDF**: print-ready, with a clickable contents list.
+- **Captioned video**: captions are built into the picture, so they work everywhere.
+- **Caption file**: an SRT for YouTube or a video editor.
+- **Markdown**: a zip with images, for wikis and repositories.
+- **Link**: anyone with it can view and download the guide without an account. Turn it off at any time from **Share**.

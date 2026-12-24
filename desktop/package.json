@@ -1,0 +1,90 @@
+{
+  "name": "showhow-desktop",
+  "productName": "Showhow",
+  "version": "1.0.0",
+  "description": "Record a task once. Get a step-by-step guide and a captioned video.",
+  "author": "Showhow contributors",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "repository": "github:chartmann1590/showhow",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "build": {
+    "appId": "app.showhow.desktop",
+    "productName": "Showhow",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": false,
+    "artifactName": "Showhow-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "icon": "build/win.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Showhow records your narration when you turn the microphone on.",
+        "NSScreenCaptureUsageDescription": "Showhow records the screen or window you choose."
+      }
+    },
+    "dmg": {
+      "title": "Showhow",
+      "contents": [
+        {
+          "x": 150,
+          "y": 190
+        },
+        {
+          "x": 390,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  },
+  "dependencies": {
+    "koffi": "^3.5.1",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

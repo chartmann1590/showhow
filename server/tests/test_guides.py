@@ -1,0 +1,146 @@
+import io
+import json
+import zipfile
+
+import pytest
+
+from showhow import db, media, pipeline
+from showhow.config import config
+
+
+def get(c, rec):
+    return c.get(f"/api/recordings/{rec}").json()
+
+
+def test_pipeline_makes_a_complete_guide(member, ready):
+    r = get(member, ready)
+    assert r["status"] == "ready" and r["title"] == "Make a note"
+    # The recorder said 10.5s although the file has 9s: the still ending is kept.
+    assert r["duration"] == pytest.approx(10.5, abs=0.15)
+    steps = r["doc"]["steps"]
+    assert len(steps) == 2  # the note the writer skipped is still there
+    assert steps[0]["marker"] == [0.2, 0.3] and steps[0]["start"] == 3.0
+    assert not (pipeline.folder(ready) / "raw.bin").exists()
+    for name in ("video.mp4", "captioned.mp4", "poster.jpg", steps[0]["shot"]):
+        assert member.get(f"/api/recordings/{ready}/files/{name}").status_code == 200
+    info = media.probe(pipeline.folder(ready) / "captioned.mp4", "mov")
+    assert info["width"] == 640 and info["height"] > 360  # captions sit below the picture
+    vtt = member.get(f"/api/recordings/{ready}/files/captions.vtt").text
+    assert vtt.startswith("WEBVTT") and "&lt;New&gt;" in vtt
+    assert member.get("/api/notifications").json()[0]["title"] == "Your guide is ready"
+
+
+def test_video_supports_seeking(member, ready):
+    r = member.get(f"/api/recordings/{ready}/files/video.mp4", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+
+
+def test_exports(member, ready):
+    pdf = member.get(f"/api/recordings/{ready}/export/pdf")
+    assert pdf.content[:5] == b"%PDF-" and ".pdf" in pdf.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(member.get(f"/api/recordings/{ready}/export/markdown").content))
+    assert set(z.namelist()) == {"guide.md", "images/step-01.jpg", "images/step-02.jpg"}
+
+
+def test_moments_without_input_tracking(clip, tmp_path):
+    out = tmp_path / "v.mp4"
+    info = media.normalise(clip, out, None, None, lambda p: None)
+    found = media.find_moments(out, info["duration"], [], 40)
+    assert [round(m.t) for m in found] == [3, 6]
+    x, y, w, h = found[0].box
+    assert x == pytest.approx(60 / 640, abs=0.02) and w == pytest.approx(120 / 640, abs=0.03)
+    click = {"type": "click", "t": 5.8, "x": 0, "y": 0}
+    assert [round(m.t) for m in media.find_moments(out, info["duration"], [click], 40)] == [3, 6]
+
+
+def test_every_kind_of_input_is_described():
+    for kind in ("click", "typing", "shortcut", "change"):
+        m = media.Moment(1, 2, kind, x=0.5 if kind == "click" else None, y=0.5, keys="Ctrl+S")
+        assert pipeline._hint(m) and pipeline._how(m)
+    assert "Ctrl+S" in pipeline._how(media.Moment(1, 1, "shortcut", keys="Ctrl+S"))
+
+
+def test_area_is_cropped_and_clicks_follow(member, clip, fake_ai):
+    rec = member.post("/api/recordings", json={"source": "web"}).json()["id"]
+    member.put(f"/api/recordings/{rec}/upload?offset=0", content=clip.read_bytes())
+    body = {"crop": {"x": 0, "y": 0, "w": 0.5, "h": 0.5},
+            "events": [{"type": "click", "t": 3, "x": 0.25, "y": 0.25}, {"type": "click", "t": 4, "x": 0.9, "y": 0.9}]}
+    member.post(f"/api/recordings/{rec}/finish", json=body)
+    row = db.one("SELECT * FROM recordings WHERE id=?", rec)
+    assert [(e["x"], e["y"]) for e in json.loads(row["events"])] == [(0.5, 0.5)]
+    pipeline.process(row)
+    r = get(member, rec)
+    assert (r["width"], r["height"]) == (320, 180)
+
+
+def test_uploads_only_append_at_the_right_place(member):
+    rec = member.post("/api/recordings", json={}).json()["id"]
+    url = f"/api/recordings/{rec}/upload"
+    assert member.put(url + "?offset=0", content=b"a" * 50).json() == {"offset": 50}
+    r = member.put(url + "?offset=0", content=b"b" * 50)
+    assert r.status_code == 409 and r.json()["detail"]["offset"] == 50
+    assert member.get(url).json()["offset"] == 50
+
+
+def test_playlists_and_junk_are_refused(member):
+    rec = member.post("/api/recordings", json={}).json()["id"]
+    member.put(f"/api/recordings/{rec}/upload?offset=0", content=b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n" * 60)
+    assert member.post(f"/api/recordings/{rec}/finish", json={}).status_code == 415
+    assert not pipeline.folder(rec).exists()
+
+
+def test_guides_are_private_even_from_admins(admin, ready, new_client):
+    for c, code in ((admin, 404), (new_client(), 401)):
+        assert c.get(f"/api/recordings/{ready}").status_code == code
+        assert c.get(f"/api/recordings/{ready}/files/video.mp4").status_code == code
+        assert c.get(f"/api/recordings/{ready}/export/pdf").status_code == code
+        assert c.delete(f"/api/recordings/{ready}").status_code == code
+
+
+def test_share_links_can_be_turned_off(member, ready, new_client):
+    token = member.post(f"/api/recordings/{ready}/share").json()["share_token"]
+    guest, shot = new_client(), get(member, ready)["doc"]["steps"][0]["shot"]
+    assert guest.get(f"/api/share/{token}").json()["author"] == "Mo"
+    assert guest.get(f"/api/share/{token}/files/{shot}").status_code == 200
+    # A screenshot removed from the guide is no longer reachable through the link.
+    old = member.post(f"/api/recordings/{ready}/shots", json={"step_id": "0" * 8, "t": 1}).json()["shot"]
+    assert guest.get(f"/api/share/{token}/files/{old}").status_code == 404
+    member.delete(f"/api/recordings/{ready}/share")
+    assert guest.get(f"/api/share/{token}").status_code == 404
+
+
+def test_edits_are_versioned_and_captions_follow(member, ready):
+    r = get(member, ready)
+    doc = r["doc"]
+    doc["steps"][0]["title"] = "Better title"
+    saved = member.put(f"/api/recordings/{ready}/doc", json={"rev": r["rev"], "doc": doc}).json()
+    assert saved["rev"] == r["rev"] + 1 and saved["video_rev"] == saved["rev"]  # captions unchanged, video still right
+    assert member.put(f"/api/recordings/{ready}/doc", json={"rev": r["rev"], "doc": doc}).status_code == 409
+    doc["steps"][0]["caption"] = "Something new"
+    saved = member.put(f"/api/recordings/{ready}/doc", json={"rev": saved["rev"], "doc": doc}).json()
+    assert saved["video_rev"] < saved["rev"] and saved["cues"][0]["text"] == "Something new"
+
+
+@pytest.mark.parametrize("name", ["../showhow.db", "..%2f..%2fshowhow.db", "raw.bin", "captions.ass"])
+def test_only_known_files_are_served(member, ready, name):
+    assert member.get(f"/api/recordings/{ready}/files/{name}").status_code == 404
+
+
+def test_push_only_goes_to_real_push_services(member):
+    keys = {"p256dh": "a", "auth": "b"}
+    for bad in ("http://fcm.googleapis.com/x", "https://10.0.0.1/x", "https://evilfcm.googleapis.com.example/x", "https://fcm.googleapis.com:22/"):
+        assert member.post("/api/push/subscribe", json={"endpoint": bad, **keys}).status_code == 400
+    good = {"endpoint": "https://fcm.googleapis.com/fcm/send/1", **keys}
+    assert member.post("/api/push/subscribe", json=good).status_code == 200
+
+
+def test_downloads_list_the_newest_installers(admin, new_client):
+    d = config.data_dir / "downloads"
+    d.mkdir()
+    for n in ("Showhow-1.9.0-win-x64.exe", "Showhow-1.10.0-win-x64.exe", "Showhow-1.10.0-mac-arm64.dmg", "notes.txt"):
+        (d / n).write_bytes(b"x")
+    guest = new_client()
+    names = {f["name"] for f in guest.get("/api/downloads").json()["files"]}
+    assert names == {"Showhow-1.10.0-win-x64.exe", "Showhow-1.10.0-mac-arm64.dmg"}
+    assert guest.get("/api/downloads/notes.txt").status_code == 404
+    assert guest.get("/api/downloads/..%2fshowhow.db").status_code == 404

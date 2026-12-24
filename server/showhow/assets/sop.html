@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ doc.title }}</title>
+<meta name="author" content="{{ author }}">
+<meta name="description" content="{{ doc.summary }}">
+<style>
+@font-face { font-family: Onest; font-weight: 400; src: url(fonts/Onest-Regular.ttf) }
+@font-face { font-family: Onest; font-weight: 500; src: url(fonts/Onest-Medium.ttf) }
+@font-face { font-family: Onest; font-weight: 600; src: url(fonts/Onest-SemiBold.ttf) }
+@font-face { font-family: Onest; font-weight: 700; src: url(fonts/Onest-Bold.ttf) }
+:root { --ink: #12171f; --soft: #56606e; --line: #d9dee5; --wash: #f1f4f7; --signal: #e0390f }
+@page {
+  size: Letter; margin: 21mm 18mm 20mm;
+  @top-left { content: string(doc); font: 500 8pt Onest; color: #56606e }
+  @bottom-left { content: "Ref {{ ref }}  ·  Revision {{ rev }}"; font: 400 8pt Onest; color: #56606e }
+  @bottom-right { content: counter(page) " of " counter(pages); font: 500 8pt Onest; color: #56606e }
+}
+@page :first { @top-left { content: none } }
+* { box-sizing: border-box }
+body { font: 400 10.5pt/1.55 Onest, Inter, sans-serif; color: var(--ink); margin: 0 }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0 }
+h1 { string-set: doc content(); font-size: 29pt; line-height: 1.12; font-weight: 700; letter-spacing: -.022em; max-width: 150mm }
+.lede { font-size: 12.5pt; line-height: 1.5; color: var(--soft); margin-top: 5mm; max-width: 152mm }
+.facts { display: flex; margin: 9mm 0 0; border-top: 1.2pt solid var(--ink); border-bottom: .6pt solid var(--line) }
+.facts div { flex: 1; padding: 3mm 4mm 3.4mm 0 }
+.facts dt { font-size: 8pt; color: var(--soft) }
+.facts dd { font-weight: 600; font-size: 10pt }
+h2 { font-size: 13pt; font-weight: 700; letter-spacing: -.01em; margin: 9mm 0 2mm; break-after: avoid }
+.intro p { max-width: 155mm }
+.ready li { list-style: none; padding-left: 7mm; position: relative; margin-bottom: 1.4mm }
+.ready li::before { content: ""; position: absolute; left: 0; top: 1.3mm; width: 3.2mm; height: 3.2mm; border: .9pt solid var(--ink); border-radius: .7mm }
+.toc { columns: 2; column-gap: 9mm; list-style: none }
+.toc li { break-inside: avoid; border-bottom: .5pt solid var(--line) }
+.toc a { display: block; color: inherit; text-decoration: none; padding: 1.5mm 8mm 1.5mm 8mm; position: relative; font-size: 9.5pt; line-height: 1.35 }
+.toc b { position: absolute; left: 0; font-weight: 600; color: var(--signal) }
+.toc a::after { content: target-counter(attr(href), page); position: absolute; right: 0; top: 1.5mm; color: var(--soft) }
+.steps { break-before: page }
+.step { break-inside: avoid; margin-bottom: 7mm; padding-left: 13mm; position: relative }
+.num { position: absolute; left: 0; top: 0; width: 8.6mm; height: 8.6mm; border-radius: 50%; background: var(--signal); color: #fff; font-weight: 700; font-size: 11pt; line-height: 8.6mm; text-align: center }
+.num.long { font-size: 9pt }
+h3 { font-size: 13.5pt; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; padding-top: 1mm }
+.time { font-size: 8.5pt; font-weight: 400; color: var(--soft); letter-spacing: 0; margin-left: 2mm }
+.do { margin-top: 1.4mm }
+strong { font-weight: 600 }
+.shot { position: relative; margin-top: 3.4mm; border: .6pt solid #c4cbd4; border-radius: 1.6mm; overflow: hidden }
+.shot img { display: block; width: 100%; height: 100% }
+.ring { position: absolute; width: 10mm; height: 10mm; margin: -5mm 0 0 -5mm; border: 1.6pt solid #ff4b1f; border-radius: 50% }
+.box { position: absolute; border: 1.6pt solid #ff4b1f; border-radius: 1.4mm }
+.result { margin-top: 2.6mm; color: var(--soft) }
+.result b, .tip b { color: var(--ink); font-weight: 600 }
+.tip { margin-top: 2.6mm; background: var(--wash); border-radius: 1.6mm; padding: 2.4mm 3.4mm }
+.done { break-inside: avoid; border-top: 1.2pt solid var(--ink); padding-top: 1mm }
+.done h2 { margin-top: 3mm }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ doc.title }}</h1>
+  {% if doc.summary %}<p class="lede">{{ doc.summary }}</p>{% endif %}
+  <dl class="facts">
+    <div><dt>Prepared by</dt><dd>{{ author }}</dd></div>
+    <div><dt>Last updated</dt><dd>{{ date }}</dd></div>
+    <div><dt>Length</dt><dd>{{ steps|length }} step{{ '' if steps|length == 1 else 's' }}, {{ duration|clock }} video</dd></div>
+    {% if doc.apps %}<div><dt>Uses</dt><dd>{{ doc.apps[:3]|join(', ') }}</dd></div>{% endif %}
+  </dl>
+</header>
+<section class="intro">
+  {% if doc.purpose %}<h2>Purpose</h2><p>{{ doc.purpose|rich }}</p>{% endif %}
+  {% if doc.prerequisites %}<h2>Before you start</h2><ul class="ready">{% for p in doc.prerequisites %}<li>{{ p|rich }}</li>{% endfor %}</ul>{% endif %}
+  <h2>Steps at a glance</h2>
+  <ol class="toc">{% for s in steps %}<li><a href="#s{{ loop.index }}"><b>{{ loop.index }}</b>{{ s.title }}</a></li>{% endfor %}</ol>
+</section>
+<main class="steps">
+{% for s in steps %}
+<section class="step" id="s{{ loop.index }}">
+  <div class="num{% if loop.index > 99 %} long{% endif %}">{{ loop.index }}</div>
+  <h3>{{ s.title }}{% if s.start is not none %}<span class="time">{{ s.start|clock }}</span>{% endif %}</h3>
+  {% if s.instruction %}<p class="do">{{ s.instruction|rich }}</p>{% endif %}
+  {% if s.src %}
+  {# Page is 174mm wide, less the 13mm number gutter; tall screenshots are narrowed so a step fits one page. #}
+  {% set w = [148, 140 * s.ratio]|min %}
+  <figure class="shot" style="width:{{ '%.1f'|format(w) }}mm;height:{{ '%.1f'|format(w / s.ratio) }}mm">
+    <img src="{{ s.src }}" alt="Screenshot for step {{ loop.index }}: {{ s.title }}">
+    {% if s.marker %}<div class="ring" style="left:{{ s.marker[0] * 100 }}%;top:{{ s.marker[1] * 100 }}%"></div>
+    {% elif s.box %}<div class="box" style="left:{{ [s.box[0] * 100 - 0.6, 0]|max }}%;top:{{ [s.box[1] * 100 - 1, 0]|max }}%;width:{{ [s.box[2] * 100 + 1.2, 100]|min }}%;height:{{ [s.box[3] * 100 + 2, 100]|min }}%"></div>{% endif %}
+  </figure>{% endif %}
+  {% if s.result %}<p class="result"><b>Result:</b> {{ s.result|rich }}</p>{% endif %}
+  {% if s.tip %}<p class="tip"><b>Tip:</b> {{ s.tip|rich }}</p>{% endif %}
+</section>
+{% endfor %}
+{% if doc.outcome %}<section class="done"><h2>When you're done</h2><p>{{ doc.outcome|rich }}</p></section>{% endif %}
+</main>
+</body>
+</html>

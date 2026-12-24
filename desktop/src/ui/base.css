@@ -1,0 +1,17 @@
+@font-face { font-family: Onest; src: url(../../assets/onest.woff2) format('woff2'); font-weight: 100 900 }
+:root {
+  color-scheme: light dark;
+  --bg: #fff; --surface: #fff; --wash: #f1f4f7; --line: #d9dee5; --line-strong: #b4bdc8; --ink: #12171f; --soft: #56606e;
+  --signal: #ff4b1f; --rec: #d33a0e; --rec-hover: #b83009; --primary: #12171f; --on-primary: #fff; --good: #18794e; --bad: #b42318; --bad-wash: #fdecea;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f131a; --surface: #171d26; --wash: #1f2732; --line: #2c3542; --line-strong: #4a5667; --ink: #eef1f5; --soft: #a3aebc; --primary: #eef1f5; --on-primary: #12171f; --good: #4cc38a; --bad: #ff8a7a; --bad-wash: #3a1d1a }
+}
+* { box-sizing: border-box; margin: 0; padding: 0 }
+body { font: 400 14.5px/1.5 Onest, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; overflow: hidden }
+button, input { font: inherit; color: inherit }
+:focus-visible { outline: 2.5px solid var(--signal); outline-offset: 2px }
+[hidden] { display: none !important }
+svg { display: block; flex: none }
+::-webkit-scrollbar { width: 10px }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; border: 3px solid transparent; background-clip: content-box }

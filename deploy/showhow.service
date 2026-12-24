@@ -1,0 +1,27 @@
+[Unit]
+Description=Showhow - screen recordings to step-by-step guides
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=showhow
+Group=showhow
+EnvironmentFile=/etc/showhow/showhow.env
+WorkingDirectory=/opt/showhow
+ExecStart=/opt/showhow/.venv/bin/showhow serve --host ${SHOWHOW_HOST} --port ${SHOWHOW_PORT} --trust-proxy ${SHOWHOW_TRUSTED_PROXIES}
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/showhow
+Environment=PYTHONUNBUFFERED=1 XDG_CACHE_HOME=/var/lib/showhow/.cache
+
+[Install]
+WantedBy=multi-user.target

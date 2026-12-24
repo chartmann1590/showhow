@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'"><title>Recording controls</title><link rel="stylesheet" href="base.css">
+<style>
+body { padding: 8px; height: 100vh } .hud { -webkit-app-region: drag; height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 20px; border-radius: 30px; background: #12171f; color: #fff; border: 1px solid #3a4554 }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4b1f; animation: b 1.6s infinite } .paused .dot { animation: none; background: #a3aebc } @keyframes b { 50% { opacity: .35 } }
+time { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 66px; margin-left: 8px } #msg { flex: 1; font-weight: 500 } #count { font-size: 24px; font-weight: 700; width: 24px; text-align: center; color: #ff7a58 }
+button { -webkit-app-region: no-drag; border: 0; background: none; color: #fff; height: 40px; border-radius: 20px } .ic { width: 40px; display: grid; place-items: center } .ic:hover { background: #2b3442 } #finish { margin-left: auto; background: #d33a0e; padding: 0 18px; font-weight: 600 } #finish:hover { background: #ef4a18 } #sure button { padding: 0 14px; font-weight: 600 } #sure button:hover { background: #2b3442 } #sure { display: flex; align-items: center; flex: 1; font-weight: 500 } #sure span { flex: 1 } #yes { color: #ff8a7a }
+</style></head><body><div class="hud" id="hud">
+<div id="count" hidden></div><div id="msg" hidden>Get ready</div>
+<div id="sure" hidden><span>Discard it?</span><button id="no">Keep</button><button id="yes">Discard</button></div>
+<i class="dot" id="dot" hidden></i><time id="time" hidden>0:00</time>
+<button class="ic" id="pause" hidden aria-label="Pause"></button>
+<button class="ic" id="discard" aria-label="Discard"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg></button>
+<button id="finish" hidden>Finish</button></div><script src="hud.js"></script></body></html>

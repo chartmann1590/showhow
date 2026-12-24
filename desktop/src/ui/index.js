@@ -1,0 +1,98 @@
+'use strict'
+const $ = (id) => document.getElementById(id)
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
+const ask = async (p) => { const r = await p; if (r.error) throw new Error(r.error); return r.ok }
+const show = (node, text) => { node.textContent = text || ''; node.hidden = !text }
+
+let state = null, kind = 'screen', list = [], picked = null, area = null
+document.body.classList.toggle('mac', app.mac)
+
+function render(s) {
+  const wasConnected = state?.connected
+  state = s
+  $('connect').hidden = s.connected
+  $('home').hidden = !s.connected
+  $('connect-form').hidden = !!s.pairing
+  $('pairing').hidden = !s.pairing
+  if (s.pairing) { $('code').textContent = s.pairing.code; show($('pair-err'), s.pairing.error) }
+  if (!s.connected) { if (!$('server').value) $('server').value = s.server.replace(/^https:\/\//, ''); return }
+  if (!wasConnected) { $('mic').checked = s.mic; load() }
+  $('keys').textContent = s.shortcut
+  $('who').textContent = s.user?.name || ''
+  $('server-name').textContent = `Connected to ${s.server.replace(/^https?:\/\//, '')} as ${s.user?.email || ''}`
+  $('launch').checked = s.launch
+  $('list').replaceChildren(...s.jobs.map(job), ...s.guides.map(guide), ...(s.jobs.length + s.guides.length ? [] : [el('li', { className: 'none', textContent: 'Your guides will show up here.' })]))
+}
+function job(j) {
+  const b = el('button', { onclick: () => app.retry() }, el('b', { textContent: j.title || 'New recording' }), el('small', { textContent: j.error ? 'Try again' : `Uploading ${Math.round(j.progress * 100)}%` }))
+  b.append(j.error ? el('small', { className: 'bad', textContent: `${j.error} It's saved on this computer.` }) : Object.assign(el('progress', { max: 1, value: j.progress }), { ariaLabel: 'Upload progress' }))
+  return el('li', {}, b)
+}
+function guide(g) {
+  const busy = g.status === 'queued' || g.status === 'processing'
+  const b = el('button', { onclick: () => app.open(g.id) }, el('b', { textContent: g.title }), el('small', { className: g.status === 'failed' ? 'bad' : '', textContent: busy ? 'Writing' : g.status === 'failed' ? 'Needs attention' : `${g.steps} step${g.steps === 1 ? '' : 's'}` }))
+  if (busy) b.append(Object.assign(el('progress', { max: 1, value: g.progress }), { ariaLabel: 'Progress' }))
+  return el('li', {}, b)
+}
+
+async function load() {
+  await perms()
+  try { list = await ask(app.sources()) } catch { list = [] }
+  if (!list.some((s) => s.id === picked)) picked = null
+  draw()
+}
+function draw() {
+  document.querySelectorAll('[data-kind]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === kind)))
+  const box = $('picker'), items = list.filter((s) => s.kind === kind)
+  box.classList.toggle('one', items.length === 1)
+  if (kind === 'area') {
+    box.replaceChildren(el('div', { className: area ? 'areabox set' : 'areabox' }, el('b', { textContent: area ? 'Area chosen' : 'Record part of a screen' }), el('span', { textContent: 'Only what is inside the frame leaves this computer.' }), el('button', { className: 'btn', textContent: area ? 'Choose again' : 'Choose an area', onclick: chooseArea })))
+  } else {
+    if (!items.some((s) => s.id === picked)) picked = items[0]?.id ?? null
+    box.replaceChildren(...items.map((s) => {
+      const pic = el('div', { className: 'pic' })
+      pic.style.backgroundImage = `url("${s.thumb}")`
+      const b = el('button', { className: 'src', title: s.name, onclick: () => { picked = s.id; draw() }, ondblclick: start }, pic, el('span', {}, ...(s.icon ? [el('img', { src: s.icon, alt: '' })] : []), el('b', { textContent: s.name })))
+      b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(s.id === picked))
+      return b
+    }))
+    if (!items.length) box.replaceChildren(el('div', { className: 'areabox' }, el('b', { textContent: kind === 'window' ? 'No open windows' : 'No screens found' }), el('span', { textContent: app.mac ? 'Showhow may need the Screen Recording permission.' : 'Open the app you want to record, then come back.' }), el('button', { className: 'btn', textContent: 'Look again', onclick: load })))
+  }
+  $('go').disabled = kind !== 'area' && !picked
+}
+async function chooseArea() { const r = await ask(app.pickArea()).catch(() => null); if (r) { area = r; draw(); start() } }
+
+async function start() {
+  if (kind === 'area' && !area) return chooseArea()
+  show($('err'), '')
+  $('go').disabled = true
+  try { await ask(app.record({ sourceId: picked, area: kind === 'area' ? area : null, title: $('title').value, mic: $('mic').checked })); $('title').value = '' } catch (e) { show($('err'), e.message) }
+  $('go').disabled = false
+}
+
+async function perms() {
+  const p = await ask(app.permissions()).catch(() => ({ screen: true, input: true })), box = $('perm'), rows = []
+  const row = (text, key) => el('div', {}, el('span', { textContent: text }), el('button', { className: 'btn', textContent: 'Allow', onclick: () => app.openPermission(key) }))
+  if (!p.screen) rows.push(row('Let Showhow record the screen', 'screen'))
+  if (!p.input) rows.push(row('Let Showhow see clicks, for exact steps', 'input'))
+  box.replaceChildren(...rows)
+  box.hidden = !rows.length
+}
+
+document.querySelectorAll('[data-kind]').forEach((t) => { t.onclick = () => { kind = t.dataset.kind; load(); draw() } })
+$('connect-form').onsubmit = async (e) => {
+  e.preventDefault(); show($('connect-err'), ''); $('connect-go').disabled = true
+  try { await ask(app.connect($('server').value)) } catch (x) { show($('connect-err'), x.message) }
+  $('connect-go').disabled = false
+}
+$('pair-cancel').onclick = () => app.cancelConnect()
+$('go').onclick = start
+$('mic').onchange = (e) => app.settings({ mic: e.target.checked })
+$('launch').onchange = (e) => app.settings({ launch: e.target.checked })
+$('all').onclick = () => app.open()
+$('prefs-btn').onclick = () => $('prefs').showModal()
+$('prefs-close').onclick = () => $('prefs').close()
+$('signout').onclick = () => { $('prefs').close(); app.disconnect() }
+window.addEventListener('focus', () => { if (state?.connected) load() })
+app.on('state', render)
+ask(app.state()).then(render)

@@ -1,0 +1,15 @@
+.venv/
+node_modules/
+dist/
+build/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+data/
+*.log
+.env
+.private/
+
+# Installer icons, not build output
+!desktop/build/

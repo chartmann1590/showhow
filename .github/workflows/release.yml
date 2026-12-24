@@ -1,0 +1,45 @@
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, script: "dist:win" }
+          - { os: macos-latest, script: "dist:mac" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: desktop/package-lock.json }
+      - name: Check the tag matches the app version
+        shell: bash
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./desktop/package.json').version")"
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npm run ${{ matrix.script }}
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Check the app bundles are validly signed (ad hoc)
+        if: runner.os == 'macOS'
+        run: for a in desktop/dist/mac*/Showhow.app; do codesign --verify --deep --strict "$a" && lipo -archs "$a/Contents/MacOS/Showhow"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: cd files && sha256sum * > SHA256SUMS.txt && gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "Showhow ${GITHUB_REF_NAME#v}" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }
