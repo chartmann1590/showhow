@@ -26,7 +26,7 @@ A reminder follows every one to three days while the problem lasts.
 
 ## Connect Google Drive
 
-A small Google Apps Script in your account lets Showhow save files. It asks for the `drive.file` permission, which only covers files it created itself. Videos go straight from your server to Google in pieces, so length doesn't matter and an interrupted upload continues where it stopped.
+A small Google Apps Script in your account lets Showhow save files. It asks for the `drive.file` permission, which only covers files it created itself. Videos go straight from your server to Google in pieces, so length doesn't matter and a dropped connection continues where it stopped. The first copy can take a while on a slow line: at 2 Mbit/s, 1 GB takes a little over an hour.
 
 1. Sign in to Showhow as an admin and open **Settings → Storage**.
 2. Open [a new Apps Script project](https://script.google.com/create). Use a separate project from the email script, so each has only the permission it needs.

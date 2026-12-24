@@ -180,6 +180,20 @@ def test_space_is_freed_only_from_checked_copies_and_videos_still_play(connected
     assert (base / "video.mp4").read_bytes() == video and not storage.away(ready, "video.mp4")
 
 
+def test_space_is_looked_after_during_a_long_upload(connected, disk, ready, told, monkeypatch):
+    monkeypatch.setattr(drive, "CHUNK", 5000)
+    seen = []
+    watch = storage._watch_space
+
+    def during():
+        disk["free"] = 2 << 30  # the disk fills up while the copy is on its way
+        watch()
+        seen.append(bool(storage._now["doing"].startswith("Copying")))
+    monkeypatch.setattr(storage, "_watch_space", during)
+    storage.round_trip()
+    assert seen[0] and told[0][1] == "Showhow is out of space"
+
+
 def test_a_video_whose_copy_is_gone_or_different_stays(connected, disk, ready, told):
     storage.round_trip()
     disk["free"] = 10 << 30
