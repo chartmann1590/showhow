@@ -1,9 +1,10 @@
 export type User = { id: number; email: string; name: string; role: 'admin' | 'member'; has_password: boolean; sso: boolean; disabled: boolean; email_notify: boolean }
-export type Session = { user: User | null; needs_setup: boolean; allow_signup: boolean; password_login: boolean; email_available: boolean; sso: { name: string } | null }
+export type Session = { user: User | null; needs_setup: boolean; allow_signup: boolean; password_login: boolean; email_available: boolean; youtube: boolean; sso: { name: string } | null }
 export type Status = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed'
+export type Origin = { url: string; title: string; channel: string }
 export type Summary = {
   id: string; title: string; status: Status; stage: string; progress: number; error: string | null
-  source: 'web' | 'desktop' | 'upload'; duration: number | null; created: number; updated: number
+  source: 'web' | 'desktop' | 'upload' | 'youtube'; origin: Origin | null; duration: number | null; created: number; updated: number
   steps: number | null; shared: boolean; poster: boolean; eta: number | null
 }
 export type Step = {
@@ -69,6 +70,6 @@ export const ago = (unix: number) => {
 }
 
 export const stageLabel: Record<string, string> = {
-  '': 'Waiting its turn', converting: 'Preparing the video', listening: 'Listening to narration', finding: 'Finding the key moments',
+  '': 'Waiting its turn', fetching: 'Getting the video', converting: 'Preparing the video', listening: 'Listening to narration', finding: 'Finding the key moments',
   watching: 'Watching each step', writing: 'Writing the guide', captioning: 'Adding captions', rendering: 'Updating the video',
 }

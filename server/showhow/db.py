@@ -53,7 +53,8 @@ def conn() -> sqlite3.Connection:
 
 def init() -> None:
     conn().executescript(SCHEMA)
-    for table, column, kind in (("users", "email_notify", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "eta", "REAL")):
+    for table, column, kind in (("users", "email_notify", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "eta", "REAL"),
+                                ("recordings", "origin", "TEXT")):
         if not any(c["name"] == column for c in rows(f"PRAGMA table_info({table})")):
             run(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -73,7 +74,7 @@ def run(sql: str, *args) -> sqlite3.Cursor:
 
 def update(rec_id: str, **fields) -> None:
     fields["updated"] = time.time()
-    for k in ("crop", "events", "transcript", "doc"):
+    for k in ("crop", "events", "transcript", "doc", "origin"):
         if k in fields and fields[k] is not None and not isinstance(fields[k], str):
             fields[k] = json.dumps(fields[k])
     sets = ", ".join(f"{k}=?" for k in fields)

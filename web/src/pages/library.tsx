@@ -1,8 +1,8 @@
-import { CircleDot, FileUp, Link2, Search } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { CircleDot, FileUp, Link2, Search, SquarePlay } from 'lucide-react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { ago, api, clock, stageLabel, type Summary } from '../api'
-import { Spinner, useTitle, useToast } from '../ui'
+import { ago, api, clock, stageLabel, type Recording, type Summary } from '../api'
+import { Dialog, Spinner, useSession, useTitle, useToast } from '../ui'
 import { Uploader } from '../uploader'
 
 export function Library() {
@@ -32,6 +32,7 @@ export function Library() {
         {!!items?.length && (
           <div className="page-actions">
             <label className="search"><Search size={18} aria-hidden /><input type="search" placeholder="Search guides" aria-label="Search guides" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            <LinkButton />
             <UploadButton />
           </div>
         )}
@@ -74,9 +75,39 @@ function Empty() {
         <li><span>2</span><b>Let it write</b>Your own AI server watches the recording, picks out each step and writes it up.</li>
         <li><span>3</span><b>Share the guide</b>Download a PDF or a captioned video, or send a link.</li>
       </ol>
-      <div className="row"><Link to="/record" className="btn record big"><CircleDot size={18} aria-hidden />Record your first guide</Link><UploadButton big /></div>
+      <div className="row"><Link to="/record" className="btn record big"><CircleDot size={18} aria-hidden />Record your first guide</Link><UploadButton big /><LinkButton big /></div>
       <p className="muted">Prefer an app? <Link to="/download">Get Showhow for Windows or Mac</Link>.</p>
     </div>
+  )
+}
+
+export function LinkButton({ big }: { big?: boolean }) {
+  const { session } = useSession()
+  const [open, setOpen] = useState(false)
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const navigate = useNavigate()
+  if (!session?.youtube) return null
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try { navigate(`/r/${(await api<Recording>('/recordings/link', { json: { url } })).id}`) } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <>
+      <button type="button" className={big ? 'btn big' : 'btn'} onClick={() => setOpen(true)}><SquarePlay size={18} aria-hidden />YouTube link</button>
+      {open && (
+        <Dialog title="Make a guide from a YouTube video" onClose={() => setOpen(false)}>
+          <form className="stack" onSubmit={submit}>
+            <label>Link to the video<input type="text" inputMode="url" autoFocus required maxLength={500} placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
+            {error && <p className="alert" role="alert">{error}</p>}
+            <p className="muted">Works best with screen tutorials. Showhow saves the video on this server, then watches and transcribes it like a recording. Only use videos you're allowed to use, and check before you share the guide.</p>
+            <div className="row end"><button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button><button className="btn primary" disabled={busy || !url.trim()}>{busy ? 'Checking' : 'Make a guide'}</button></div>
+          </form>
+        </Dialog>
+      )}
+    </>
   )
 }
 

@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ai, db, media, pipeline, render
+from . import ai, db, media, pipeline, render, youtube
 from .auth import admin_user, current_user
 from .config import config
 
@@ -34,6 +34,7 @@ def summary(r: dict) -> dict:
             "error": r["error"], "source": r["source"], "eta": r["eta"] if r["status"] == "processing" else None,
             "duration": r["duration"], "created": r["created"],
             "updated": r["updated"], "steps": len(doc["steps"]) if doc else None, "shared": bool(r["share_token"]),
+            "origin": json.loads(r["origin"]) if r["origin"] else None,
             "poster": (pipeline.folder(r["id"]) / "poster.jpg").exists()}
 
 
@@ -76,6 +77,32 @@ def create_recording(body: NewRecording, user: dict = Depends(current_user)):
     if title:
         db.set_setting(f"named:{rec_id}", True)
     return {"id": rec_id, "offset": 0}
+
+
+class Link(BaseModel):
+    url: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/recordings/link")
+def create_from_link(body: Link, user: dict = Depends(current_user)):
+    if not config.youtube:
+        raise HTTPException(403, "Links are turned off on this server.")
+    vid = youtube.video_id(body.url)
+    if not vid:
+        raise HTTPException(422, "That doesn't look like a link to a YouTube video.")
+    if shutil.disk_usage(config.data_dir).free < 2 << 30:
+        raise HTTPException(507, "The server is almost out of disk space. Delete old recordings first.")
+    waiting = db.one("SELECT COUNT(*) AS n FROM recordings WHERE user_id=? AND source='youtube' "
+                     "AND status IN ('queued','processing')", user["id"])["n"]
+    if waiting >= 20:
+        raise HTTPException(429, "You already have 20 videos waiting. Add more when some are done.")
+    rec_id, now = secrets.token_hex(8), time.time()
+    pipeline.folder(rec_id).mkdir(parents=True)
+    db.run("INSERT INTO recordings(id,user_id,title,status,source,origin,created,updated) VALUES(?,?,?,'queued','youtube',?,?,?)",
+           rec_id, user["id"], "YouTube video", json.dumps({"id": vid, "url": youtube.address(vid), "title": "", "channel": ""}),
+           now, now)
+    pipeline.enqueue(rec_id)
+    return full(owned(rec_id, user))
 
 
 @router.get("/recordings/{rec_id}/upload")
@@ -346,6 +373,7 @@ def shared_guide(token: str):
     return {"title": rec["title"], "doc": doc, "duration": rec["duration"], "created": rec["created"],
             "updated": rec["updated"], "width": rec["width"], "height": rec["height"], "rev": rec["rev"],
             "cues": media.cues(doc, rec["duration"]),
+            "origin": json.loads(rec["origin"]) if rec["origin"] else None,
             "author": db.one("SELECT name FROM users WHERE id=?", rec["user_id"])["name"]}
 
 

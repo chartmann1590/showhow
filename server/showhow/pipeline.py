@@ -12,14 +12,15 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, media, notify, ocr
+from . import ai, db, media, notify, ocr, youtube
 from .config import config
 from .pointer import blobs
 
 _wake = threading.Event()
 _stop = threading.Event()
 # Share of the progress bar each stage takes.
-STAGES = {"converting": (0.00, 0.15), "listening": (0.15, 0.20), "finding": (0.20, 0.27), "watching": (0.27, 0.75),
+STAGES = {"fetching": (0.00, 0.06), "converting": (0.06, 0.15),
+          "listening": (0.15, 0.20), "finding": (0.20, 0.27), "watching": (0.27, 0.75),
           "writing": (0.75, 0.90), "captioning": (0.90, 1.00)}
 
 
@@ -351,6 +352,14 @@ def process(job: dict) -> None:
     events = json.loads(job["events"] or "[]")
     crop = json.loads(job["crop"]) if job["crop"] else None
     raw, video = path / "raw.bin", path / "video.mp4"
+
+    # 0. A video from a link.
+    origin = json.loads(job["origin"]) if job.get("origin") else None
+    if origin and not raw.exists() and not video.exists():
+        step("fetching")
+        origin |= youtube.fetch(origin["id"], path, lambda p: step("fetching", p))
+        db.update(rec_id, origin=origin, title=origin["title"])
+        job = {**job, "title": origin["title"]}
 
     # 1. A clean, seekable video. The upload is deleted once this exists.
     if raw.exists():

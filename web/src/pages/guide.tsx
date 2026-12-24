@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Camera, Check, Copy, Download, FileText, Film, Lightbulb, Link2, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
-import { ago, api, clock, stageLabel, type Doc, type Recording, type Step } from '../api'
+import { ago, api, clock, stageLabel, type Doc, type Origin, type Recording, type Step } from '../api'
 import { Player, type PlayerHandle } from '../player'
 import { Confirm, Dialog, Menu, Rich, Shot, Spinner, useExport, useTitle, useToast } from '../ui'
 import { useNavigate } from './router'
@@ -120,7 +120,7 @@ export function Guide() {
           ))}</ol></nav>
         </aside>
         <article className="sop">
-          {draft ? <EditHead doc={doc} patch={patch} /> : <><Head doc={doc} /><Contents steps={doc.steps} /></>}
+          {draft ? <EditHead doc={doc} patch={patch} /> : <><Head doc={doc} origin={rec.origin} /><Contents steps={doc.steps} /></>}
           <ol className="steps">
             {doc.steps.map((s, i) => (
               <li key={s.id} id={`step-${i + 1}`} className={s.section ? 'starts-part' : undefined}>
@@ -170,11 +170,12 @@ export function Contents({ steps }: { steps: Step[] }) {
   return <nav className="contents" aria-label="Contents"><h2>Contents</h2><ol>{parts.map((p) => <li key={p.n}><a href={`#step-${p.n}`}>{p.title}</a><small>Step {p.n}</small></li>)}</ol></nav>
 }
 
-export function Head({ doc }: { doc: Doc }) {
+export function Head({ doc, origin }: { doc: Doc; origin: Origin | null }) {
   return (
     <header className="sop-head">
       <h1>{doc.title}</h1>
       {doc.summary && <p className="lede">{doc.summary}</p>}
+      {origin && <p className="apps">Made from the YouTube video <a href={origin.url} target="_blank" rel="noreferrer">{origin.title}</a>{origin.channel && ` by ${origin.channel}`}</p>}
       {doc.apps.length > 0 && <p className="apps">Uses {doc.apps.join(', ')}</p>}
       {doc.purpose && <section><h2>Purpose</h2><p><Rich text={doc.purpose} /></p></section>}
       {doc.prerequisites.length > 0 && <section><h2>Before you start</h2><ul className="ready">{doc.prerequisites.map((p) => <li key={p}><Rich text={p} /></li>)}</ul></section>}
@@ -216,14 +217,15 @@ function timeLeft(eta: number) {
 }
 
 function Working({ rec }: { rec: Recording }) {
-  const at = STAGES.indexOf(rec.stage)
+  const stages = rec.source === 'youtube' ? ['fetching', ...STAGES] : STAGES
+  const at = stages.indexOf(rec.stage)
   return (
     <div className="working">
       {rec.poster ? <img src={`/api/recordings/${rec.id}/files/poster.jpg`} alt="" /> : <div className="ph" />}
       <h1>{rec.stage ? stageLabel[rec.stage] : 'Waiting its turn'}</h1>
       <progress value={rec.progress} max={1} aria-label="Progress" />
       {rec.eta != null && <p>{timeLeft(rec.eta)}</p>}
-      <ol className="stages">{STAGES.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{i < at ? <Check size={13} strokeWidth={3} /> : i + 1}</span>{stageLabel[s]}</li>)}</ol>
+      <ol className="stages">{stages.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{i < at ? <Check size={13} strokeWidth={3} /> : i + 1}</span>{stageLabel[s]}</li>)}</ol>
       <p className="muted">{(rec.duration ?? 0) > 1200 ? 'Long recordings can take a few hours. You can close this page, and we\'ll notify you when the guide is ready.' : 'You can leave this page. We\'ll notify you when the guide is ready.'}</p>
     </div>
   )

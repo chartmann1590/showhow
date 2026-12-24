@@ -22,6 +22,7 @@
 body { font: 400 10.5pt/1.55 Onest, Inter, sans-serif; color: var(--ink); margin: 0 }
 h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0 }
 h1 { string-set: doc content(); font-size: 29pt; line-height: 1.12; font-weight: 700; letter-spacing: -.022em; max-width: 150mm }
+.origin { margin-top: 4mm; color: var(--soft) } .origin a { color: inherit }
 .lede { font-size: 12.5pt; line-height: 1.5; color: var(--soft); margin-top: 5mm; max-width: 152mm }
 .facts { display: flex; margin: 9mm 0 0; border-top: 1.2pt solid var(--ink); border-bottom: .6pt solid var(--line) }
 .facts div { flex: 1; padding: 3mm 4mm 3.4mm 0 }
@@ -67,6 +68,7 @@ strong { font-weight: 600 }
     <div><dt>Length</dt><dd>{{ steps|length }} step{{ '' if steps|length == 1 else 's' }}, {{ duration|clock }} video</dd></div>
     {% if doc.apps %}<div><dt>Uses</dt><dd>{{ doc.apps[:3]|join(', ') }}</dd></div>{% endif %}
   </dl>
+  {% if origin %}<p class="origin">Made from the YouTube video <a href="{{ origin.url }}">{{ origin.title }}</a>{% if origin.channel %} by {{ origin.channel }}{% endif %}.</p>{% endif %}
 </header>
 <section class="intro">
   {% if doc.purpose %}<h2>Purpose</h2><p>{{ doc.purpose|rich }}</p>{% endif %}

@@ -32,6 +32,7 @@ Only you can open them in the app, unless you create a share link. Anyone with t
 - **Push notifications** pass through your browser maker's push service, such as Google, Mozilla, Apple or Microsoft. The contents are encrypted.
 - **Email notifications** are off until you turn them on. They pass through the operator's Google account and contain your name, email address, the guide's title, its length and a link. If a guide fails, they say why. They never include screenshots or steps.
 - **Single sign-on** shares your name, email and ID from your provider with this server.
+- **YouTube links**: if you paste one, this server downloads that video from YouTube, which sees the server's address and which video was requested, but not who you are. The operator can turn this off.
 - **Hosting services** the operator uses, such as Cloudflare, handle traffic on its way to the server under their own policies.
 
 ## Cookies

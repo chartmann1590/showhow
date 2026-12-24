@@ -14,7 +14,7 @@ You own your recordings and guides. You let the operator store and process them 
 
 ## Recording responsibly
 
-You are responsible for what you record and share. Only record screens, people and information you have the right to record. Laws on recording voices differ by place, and some require everyone's consent. Before sharing, check guides for passwords, personal details and confidential information.
+You are responsible for what you record and share. Only record screens, people and information you have the right to record. Laws on recording voices differ by place, and some require everyone's consent. The same goes for videos you add, including from YouTube links: only use ones you have permission to use, and follow YouTube's terms. Before sharing, check guides for passwords, personal details and confidential information.
 
 Don't use Showhow to break the law, spy on people, infringe someone's rights, or attack or overload the service.
 

@@ -20,6 +20,7 @@ class Config:
         self.whisper_url = _env("WHISPER_URL").rstrip("/")
         self.max_upload_mb = int(_env("MAX_UPLOAD_MB", "20480"))
         self.max_steps = int(_env("MAX_STEPS", "1000"))
+        self.youtube = _env("YOUTUBE", "true").lower() not in ("false", "0", "no", "off")
         self.ai_patience = int(_env("AI_PATIENCE", "7200"))  # seconds to wait for an AI server that is away
         self.session_days = int(_env("SESSION_DAYS", "30"))
         self.downloads_url = _env("DOWNLOADS_URL", "https://github.com/chartmann1590/showhow/releases/latest")
