@@ -104,6 +104,8 @@ async def upload_chunk(rec_id: str, offset: int, request: Request):
             raise HTTPException(409, {"message": "Upload position doesn't match.", "offset": size})
         if size + len(body) > config.max_upload_mb << 20:
             raise HTTPException(413, f"Recordings can be up to {config.max_upload_mb} MB.")
+        if shutil.disk_usage(raw.parent).free < 1 << 30:
+            raise HTTPException(507, "The server is almost out of disk space. The upload continues once there is room.")
         with open(raw, "ab") as f:
             f.write(body)
         db.update(rec_id)
@@ -125,7 +127,7 @@ class Event(BaseModel):
 class Finish(BaseModel):
     crop: Crop | None = None
     duration: float | None = Field(default=None, gt=0, le=86400)  # as timed by the recorder
-    events: list[Event] = Field(default=[], max_length=20000)
+    events: list[Event] = Field(default=[], max_length=500000)
 
 
 @router.post("/recordings/{rec_id}/finish")
@@ -186,6 +188,7 @@ def retry(rec_id: str, user: dict = Depends(current_user)):
 
 class Step(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{8}$")
+    section: str = Field(default="", max_length=120)  # heading of the part of the guide that starts here
     title: str = Field(min_length=1, max_length=200)
     instruction: str = Field(default="", max_length=4000)
     result: str = Field(default="", max_length=1000)
@@ -206,7 +209,7 @@ class Doc(BaseModel):
     outcome: str = Field(default="", max_length=2000)
     prerequisites: list[str] = Field(default=[], max_length=30)
     apps: list[str] = Field(default=[], max_length=20)
-    steps: list[Step] = Field(max_length=300)
+    steps: list[Step] = Field(max_length=5000)
 
 
 class DocUpdate(BaseModel):

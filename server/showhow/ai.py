@@ -16,26 +16,35 @@ class AIError(Exception):
     pass
 
 
+class BadAnswer(AIError):
+    """The model is up, but can't answer this one."""
+
+
 def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int) -> dict:
     body = {"model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": KEEP_ALIVE,
             "options": {"temperature": 0.1, "num_ctx": ctx, "num_predict": predict}}
     if model.startswith("qwen3:"):
         body["think"] = False
-    last = "no reply"
-    for attempt in range(4):
+    last, attempt, bad, began = "no reply", 0, 0, time.time()
+    # A bad answer won't get better forever. A server that is away comes back, and hours of work may depend on it.
+    while bad < 4 and time.time() - began < config.ai_patience:
+        attempt += 1
         try:
             r = httpx.post(f"{config.ollama_url}/api/chat", json=body, timeout=httpx.Timeout(600, connect=10))
             if r.status_code == 404:
                 raise AIError(f"The model {model} isn't installed on the AI server.")
             if r.status_code == 200:
+                bad += 1
                 return json.loads(r.json()["message"]["content"])
             last = r.text[:300]
         except (httpx.HTTPError, json.JSONDecodeError, KeyError) as exc:
             last = f"{type(exc).__name__}: {exc}"
         # Usually the GPU is briefly full because another service is using it.
-        print(f"ai: attempt {attempt + 1} on {model} failed: {last}", flush=True)
+        print(f"ai: attempt {attempt} on {model} failed: {last}", flush=True)
         body["options"]["temperature"] = 0.3
-        time.sleep(5 * (attempt + 1))
+        time.sleep(min(60, 5 * attempt))
+    if bad >= 4:
+        raise BadAnswer(f"The AI model {model} kept giving answers that couldn't be used.")
     raise AIError(f"The AI server didn't answer properly ({last[:160]}).")
 
 
@@ -155,13 +164,42 @@ def _notes(items: list[dict]) -> str:
     return "\n".join(out)
 
 
+def _spread(items: list, most: int) -> list:
+    """Evenly spaced items, so the end of a long recording counts as much as its start."""
+    return items if len(items) <= most else [items[i * (len(items) - 1) // (most - 1)] for i in range(most)]
+
+
+SECTIONS = {"type": "object", "required": ["sections"], "properties": {"sections": {
+    "type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object",
+    "required": ["first_step", "title"],
+    "properties": {"first_step": {"type": "integer"}, "title": _s(70)}}}}}
+
+SECTIONS_SYSTEM = """You divide the steps of a long guide into sections, so readers can find their way.
+- A section covers one goal, usually 6 to 15 steps in a row. Start a new one where the goal, the page or the tool changes.
+- first_step: the number of the step it starts with.
+- title: 2 to 7 words in sentence case that name the goal, for example "Set up the monthly budget". No numbers, no "Section".
+If the first steps still belong to the section before, start with the next one that doesn't."""
+
+
+def sections(steps: list[tuple[int, str]], goal: str, previous: str) -> list[dict]:
+    text = f"The guide is called: {goal}\n"
+    if previous:
+        text += f"The section before these steps is: {previous}\n"
+    text += "\nSteps:\n" + "\n".join(f"{n}. {title}" for n, title in steps)
+    return _chat(config.text_model, [{"role": "system", "content": SECTIONS_SYSTEM},
+                                     {"role": "user", "content": text}], SECTIONS, 8192, 600)["sections"]
+
+
 def overview(items: list[dict], narration: str) -> dict:
     # Everything must fit the model's memory, or the start of a long recording is silently forgotten.
+    items = _spread(items, 150)
     room = max(0, min(160, 14000 // len(items) - 70))
     text = "Notes:\n" + "\n".join(f"{n['n']}. [{n['app']}] {n['title']}" + (f": {n['instruction'][:room]}" if room > 30 else "")
                                   for n in items)
     if narration:
-        text += f"\n\nWhat the user said while recording:\n{narration[:3000]}"
+        size = 500
+        told = " ... ".join(_spread([narration[i:i + size] for i in range(0, len(narration), size)], 6))
+        text += f"\n\nWhat the user said while recording:\n{told}"
     return _chat(config.text_model, [{"role": "system", "content": OVERVIEW_SYSTEM},
                                      {"role": "user", "content": text}], OVERVIEW, 8192, 700)
 

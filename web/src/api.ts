@@ -7,7 +7,7 @@ export type Summary = {
   steps: number | null; shared: boolean; poster: boolean
 }
 export type Step = {
-  id: string; title: string; instruction: string; result: string; tip: string; caption: string
+  id: string; section?: string; title: string; instruction: string; result: string; tip: string; caption: string
   start: number | null; end: number | null; shot: string | null; shot_t: number | null
   marker: [number, number] | null; box: [number, number, number, number] | null
 }

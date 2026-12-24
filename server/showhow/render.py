@@ -92,11 +92,14 @@ def markdown_zip(rec: dict, doc: dict) -> Path:
         out += ["## Purpose", "", doc["purpose"], ""]
     if doc["prerequisites"]:
         out += ["## Before you start", "", *[f"- {p}" for p in doc["prerequisites"]], ""]
-    out += ["## Steps", ""]
+    if not any(s.get("section") for s in doc["steps"]):
+        out += ["## Steps", ""]
 
     def write(tmp: Path) -> None:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for i, s in enumerate(doc["steps"], 1):
+                if s.get("section"):
+                    out.extend([f"## {s['section']}", ""])
                 out.extend([f"### {i}. {s['title']}", "", s["instruction"], ""])
                 shot = base / "shots" / s["shot"] if s.get("shot") else None
                 if shot and shot.exists():

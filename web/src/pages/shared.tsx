@@ -5,7 +5,7 @@ import { useParams } from 'react-router'
 import { api, type Cue, type Doc } from '../api'
 import { Player, type PlayerHandle } from '../player'
 import { Logo, Menu, Rich, Spinner, useTitle } from '../ui'
-import { Head, StepView } from './guide'
+import { Contents, Head, StepView } from './guide'
 
 type SharedGuide = { title: string; doc: Doc; duration: number; updated: number; width: number; height: number; cues: Cue[]; author: string }
 
@@ -31,8 +31,9 @@ export function Shared() {
         <article className="sop">
           <Head doc={g.doc} />
           <Player ref={player} src={`${base}/files/video.mp4`} poster={`${base}/files/poster.jpg`} cues={g.cues} steps={g.doc.steps} duration={g.duration} ratio={g.width / g.height} />
+          <Contents steps={g.doc.steps} />
           <ol className="steps">{g.doc.steps.map((s, i) => (
-            <li key={s.id} id={`step-${i + 1}`}><span className="num">{i + 1}</span>
+            <li key={s.id} id={`step-${i + 1}`} className={s.section ? 'starts-part' : undefined}>{s.section && <h2 className="part">{s.section}</h2>}<span className="num">{i + 1}</span>
               <StepView s={s} n={i + 1} base={`${base}/files`} onPlay={() => { player.current?.seek(s.start! - 0.5, true); document.querySelector('.player')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }} /></li>
           ))}</ol>
           {g.doc.outcome && <section className="outcome"><h2>When you're done</h2><p><Rich text={g.doc.outcome} /></p></section>}

@@ -1,0 +1,122 @@
+"""Long recordings: nothing may time out, get lost or be cut off."""
+import wave
+
+import numpy as np
+import pytest
+
+from showhow import ai, db, media, pipeline
+from showhow.config import config
+
+
+def moment(t, end=None, kind="change", **k):
+    return media.Moment(t, end or t + 0.5, kind, **k)
+
+
+def test_work_continues_where_it_stopped(member, ready, monkeypatch):
+    asked, look = [], ai.look
+
+    def flaky(sheet, hint, previous, said):
+        asked.append(hint)
+        if len(asked) == 2:
+            raise ai.AIError("The AI server went away")
+        return look(sheet, hint, previous, said)
+    monkeypatch.setattr(ai, "look", flaky)
+    job = db.one("SELECT * FROM recordings WHERE id=?", ready)
+    with pytest.raises(ai.AIError):
+        pipeline.process(job)
+    saved = pipeline.folder(ready) / "progress.jsonl"
+    with open(saved, "a") as f:
+        f.write('\n["look 9')  # the server lost power halfway through a line
+    pipeline.process(job)
+    assert len(asked) == 3  # the first moment wasn't looked at again
+    assert not saved.exists()
+    pipeline.process(job)
+    assert len(asked) == 5  # writing it again really starts over
+
+
+def test_one_unreadable_moment_does_not_cost_the_guide(member, ready, monkeypatch):
+    look, n = ai.look, []
+
+    def odd(*a):
+        n.append(1)
+        if len(n) == 1:
+            raise ai.BadAnswer("no")
+        return look(*a)
+    monkeypatch.setattr(ai, "look", odd)
+    pipeline.process(db.one("SELECT * FROM recordings WHERE id=?", ready))
+    assert len(member.get(f"/api/recordings/{ready}").json()["doc"]["steps"]) == 1
+
+
+def test_the_ai_server_may_be_away_for_a_while(monkeypatch):
+    clock, down = [0.0], [30]
+    monkeypatch.setattr(ai.time, "time", lambda: clock[0])
+    monkeypatch.setattr(ai.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    def post(*_, **__):
+        if down[0]:
+            down[0] -= 1
+            raise ai.httpx.ConnectError("refused")
+        return ai.httpx.Response(200, json={"message": {"content": "{}"}})
+    monkeypatch.setattr(ai.httpx, "post", post)
+    assert ai._chat("m", [], {}, 1, 1) == {} and clock[0] > 1200
+    down[0] = 10**6
+    with pytest.raises(ai.AIError):
+        ai._chat("m", [], {}, 1, 1)
+    monkeypatch.setattr(ai.httpx, "post", lambda *_, **__: ai.httpx.Response(200, json={"message": {"content": "{"}}))
+    with pytest.raises(ai.BadAnswer):
+        ai._chat("m", [], {}, 1, 1)
+
+
+def test_long_narration_is_cut_at_quiet_spots(tmp_path):
+    rate, wav = 16000, tmp_path / "a.wav"
+    loud = (np.sin(np.arange(rate * 60 * 20) / 9) * 9000).astype("<i2")
+    loud[int(rate * 60 * 7.6):int(rate * 60 * 7.6) + rate] = 0
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(loud.tobytes())
+    parts = media.split_speech(wav)
+    assert parts[0][0] == 0 and parts[-1][1] == pytest.approx(1200, abs=0.1)
+    assert all(a[1] == b[0] for a, b in zip(parts, parts[1:], strict=False)) and all(b - a <= 721 for a, b in parts)
+    assert 456 <= parts[0][1] <= 457
+    piece = media.cut_audio(wav, *parts[1], tmp_path / "p.wav")
+    assert piece.stat().st_size == pytest.approx((parts[1][1] - parts[1][0]) * rate * 2, rel=0.01)
+
+
+def test_many_moments_are_joined_not_dropped():
+    acts = [moment(i * 4.0, x=0.1 + (i % 7) / 10, y=0.5, weight=0.02) for i in range(700)]
+    out = media._condense(acts, 300)
+    assert len(out) == 300 and out[0].t == 0 and out[-1].end == acts[-1].end
+    typed = [moment(i * 2.0, x=0.5, y=0.5, weight=0.002, extra={"keyboard": i > 0}) for i in range(6)]
+    one = media._condense(typed, 300)
+    assert len(one) == 2 and one[1].t == 2 and one[1].end == typed[-1].end
+
+
+def test_long_guides_get_sections(monkeypatch):
+    monkeypatch.setattr(ai, "sections", lambda steps, goal, last: [
+        {"first_step": steps[0][0] + 1, "title": f"Part from {steps[0][0]}."}, {"first_step": 9999, "title": "Nowhere"}])
+    steps = [{"title": f"Do {i}"} for i in range(100)]
+    pipeline._add_sections(steps, "Goal")
+    assert [i for i, s in enumerate(steps) if s["section"]] == [0, 46, 91] and steps[0]["section"] == "Part from 1"
+    few = [{"title": "a"}] * 5
+    pipeline._add_sections(few, "Goal")
+    assert not any(s["section"] for s in few)
+
+
+def test_very_long_guides_can_be_edited_and_exported(member, ready):
+    rec = member.get(f"/api/recordings/{ready}").json()
+    first = rec["doc"]["steps"][0]
+    rec["doc"]["steps"] = [{**first, "id": f"{i:08x}", "section": f"Part {i // 100}" if i % 100 == 0 else ""} for i in range(600)]
+    saved = member.put(f"/api/recordings/{ready}/doc", json={"rev": rec["rev"], "doc": rec["doc"]})
+    assert saved.status_code == 200 and len(saved.json()["doc"]["steps"]) == 600
+    z = member.get(f"/api/recordings/{ready}/export/markdown")
+    assert z.status_code == 200
+
+
+def test_hours_of_clicks_are_accepted(member, clip):
+    rec = member.post("/api/recordings", json={"source": "desktop"}).json()["id"]
+    member.put(f"/api/recordings/{rec}/upload?offset=0", content=clip.read_bytes())
+    events = [{"type": "click", "t": i / 10, "x": 0.5, "y": 0.5} for i in range(60000)]
+    assert member.post(f"/api/recordings/{rec}/finish", json={"events": events, "duration": 7200}).status_code == 200
+    assert config.max_upload_mb >= 20000

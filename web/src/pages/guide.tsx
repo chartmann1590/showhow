@@ -115,14 +115,15 @@ export function Guide() {
         <aside>
           <Player ref={player} src={`${base}/files/video.mp4`} poster={`${base}/files/poster.jpg`} cues={rec.cues} steps={rec.doc.steps} duration={rec.duration ?? 0} ratio={rec.width / rec.height} onStep={setStep} />
           <nav className="outline" aria-label="Steps"><ol>{doc.steps.map((s, i) => (
-            <li key={s.id}><a href={`#step-${i + 1}`} className={i === step ? 'on' : ''} onClick={() => s.start != null && player.current?.seek(s.start - 0.5)}><span>{i + 1}</span>{s.title}{s.start != null && <time>{clock(s.start)}</time>}</a></li>
+            <li key={s.id}>{s.section && <b className="part">{s.section}</b>}<a href={`#step-${i + 1}`} className={i === step ? 'on' : ''} onClick={() => s.start != null && player.current?.seek(s.start - 0.5)}><span>{i + 1}</span>{s.title}{s.start != null && <time>{clock(s.start)}</time>}</a></li>
           ))}</ol></nav>
         </aside>
         <article className="sop">
-          {draft ? <EditHead doc={doc} patch={patch} /> : <Head doc={doc} />}
+          {draft ? <EditHead doc={doc} patch={patch} /> : <><Head doc={doc} /><Contents steps={doc.steps} /></>}
           <ol className="steps">
             {doc.steps.map((s, i) => (
-              <li key={s.id} id={`step-${i + 1}`}>
+              <li key={s.id} id={`step-${i + 1}`} className={s.section ? 'starts-part' : undefined}>
+                {s.section && !draft && <h2 className="part">{s.section}</h2>}
                 <span className="num">{i + 1}</span>
                 {draft ? (
                   <div className="step-edit stack">
@@ -131,6 +132,7 @@ export function Guide() {
                       <button type="button" className="icon-btn" disabled={i === doc.steps.length - 1} onClick={() => move(i, 1)} aria-label={`Move step ${i + 1} down`}><ArrowDown size={18} /></button>
                       <button type="button" className="icon-btn" disabled={doc.steps.length === 1} onClick={() => patch({ steps: doc.steps.filter((_, j) => j !== i) })} aria-label={`Delete step ${i + 1}`}><Trash2 size={18} /></button>
                     </div>
+                    <label>Section heading<input value={s.section ?? ''} maxLength={120} placeholder="Start a new section here (optional)" onChange={(e) => patchStep(i, { section: e.target.value })} /></label>
                     <label>Title<input value={s.title} maxLength={200} onChange={(e) => patchStep(i, { title: e.target.value })} /></label>
                     <label>Instruction<textarea value={s.instruction} rows={3} maxLength={4000} onChange={(e) => patchStep(i, { instruction: e.target.value })} /><small>Put **two stars** around button names to make them bold</small></label>
                     {s.shot && <Shot step={s} n={i + 1} src={`${base}/files/${s.shot}`} />}
@@ -158,6 +160,13 @@ export function Guide() {
       {dialog === 'share' && <ShareDialog rec={rec} onChange={setRec} onClose={() => setDialog('')} />}
     </div>
   )
+}
+
+/** Sections of a long guide, for readers without the step list beside it. */
+export function Contents({ steps }: { steps: Step[] }) {
+  const parts = steps.flatMap((s, i) => (s.section ? [{ title: s.section, n: i + 1 }] : []))
+  if (parts.length < 2) return null
+  return <nav className="contents" aria-label="Contents"><h2>Contents</h2><ol>{parts.map((p) => <li key={p.n}><a href={`#step-${p.n}`}>{p.title}</a><small>Step {p.n}</small></li>)}</ol></nav>
 }
 
 export function Head({ doc }: { doc: Doc }) {

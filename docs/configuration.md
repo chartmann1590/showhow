@@ -14,8 +14,9 @@ Settings are environment variables, read from `/etc/showhow/showhow.env` or `.en
 | `SHOWHOW_VISION_MODEL` | `qwen3-vl:4b-instruct` | Looks at each moment |
 | `SHOWHOW_TEXT_MODEL` | `qwen3:8b` | Writes the guide |
 | `SHOWHOW_WHISPER_URL` | | whisper.cpp server for narration. Empty turns narration off. |
-| `SHOWHOW_MAX_UPLOAD_MB` | `4096` | Largest recording |
-| `SHOWHOW_MAX_STEPS` | `250` | Most moments examined per recording. Beyond it, the smallest changes are left out |
+| `SHOWHOW_MAX_UPLOAD_MB` | `20480` | Largest recording. An hour is roughly 2 to 4 GB |
+| `SHOWHOW_AI_PATIENCE` | `7200` | Seconds to keep trying an AI server that is away before giving up |
+| `SHOWHOW_MAX_STEPS` | `1000` | Most moments examined per recording. Long recordings get about 7 per minute. Closely related moments are joined, never dropped |
 | `SHOWHOW_SESSION_DAYS` | `30` | How long a browser stays signed in |
 | `SHOWHOW_DOWNLOADS_URL` | GitHub releases | Where to send people when no installers are hosted |
 | `SHOWHOW_PUSH_CONTACT` | public URL | Contact given to push services, `https:` or `mailto:` |

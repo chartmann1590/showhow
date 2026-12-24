@@ -36,7 +36,9 @@ h2 { font-size: 13pt; font-weight: 700; letter-spacing: -.01em; margin: 9mm 0 2m
 .toc a { display: block; color: inherit; text-decoration: none; padding: 1.5mm 8mm 1.5mm 8mm; position: relative; font-size: 9.5pt; line-height: 1.35 }
 .toc b { position: absolute; left: 0; font-weight: 600; color: var(--signal) }
 .toc a::after { content: target-counter(attr(href), page); position: absolute; right: 0; top: 1.5mm; color: var(--soft) }
+.toc .part { font-weight: 700; font-size: 10.5pt; padding: 3.5mm 0 1mm; border-color: var(--ink); break-after: avoid }
 .steps { break-before: page }
+h2.part { font-size: 17pt; margin: 4mm 0 5mm; padding-bottom: 2mm; border-bottom: 1.2pt solid var(--ink) }
 .step { break-inside: avoid; margin-bottom: 7mm; padding-left: 13mm; position: relative }
 .num { position: absolute; left: 0; top: 0; width: 8.6mm; height: 8.6mm; border-radius: 50%; background: var(--signal); color: #fff; font-weight: 700; font-size: 11pt; line-height: 8.6mm; text-align: center }
 .num.long { font-size: 9pt }
@@ -70,10 +72,11 @@ strong { font-weight: 600 }
   {% if doc.purpose %}<h2>Purpose</h2><p>{{ doc.purpose|rich }}</p>{% endif %}
   {% if doc.prerequisites %}<h2>Before you start</h2><ul class="ready">{% for p in doc.prerequisites %}<li>{{ p|rich }}</li>{% endfor %}</ul>{% endif %}
   <h2>Steps at a glance</h2>
-  <ol class="toc">{% for s in steps %}<li><a href="#s{{ loop.index }}"><b>{{ loop.index }}</b>{{ s.title }}</a></li>{% endfor %}</ol>
+  <ol class="toc">{% for s in steps %}{% if s.section %}<li class="part">{{ s.section }}</li>{% endif %}<li><a href="#s{{ loop.index }}"><b>{{ loop.index }}</b>{{ s.title }}</a></li>{% endfor %}</ol>
 </section>
 <main class="steps">
 {% for s in steps %}
+{% if s.section %}<h2 class="part">{{ s.section }}</h2>{% endif %}
 <section class="step" id="s{{ loop.index }}">
   <div class="num{% if loop.index > 99 %} long{% endif %}">{{ loop.index }}</div>
   <h3>{{ s.title }}{% if s.start is not none %}<span class="time">{{ s.start|clock }}</span>{% endif %}</h3>

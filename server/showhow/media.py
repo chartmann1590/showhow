@@ -2,7 +2,7 @@
 import json
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +33,7 @@ def container_format(path: Path) -> str:
     raise MediaError("That file isn't a WebM, MP4 or MOV video.")
 
 
-def _run(cmd: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], timeout: int = 6 * 3600) -> subprocess.CompletedProcess:
     p = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
     if p.returncode != 0:
         raise RuntimeError(f"{cmd[0]} failed: " + p.stderr.decode("utf-8", "replace")[-600:])
@@ -124,6 +124,29 @@ def extract_audio(video: Path, wav: Path) -> bool:
             if block:
                 peak = max(peak, int(np.abs(np.frombuffer(block, "<i2").astype(np.int32)).max()))
     return peak > 500
+
+
+def split_speech(wav: Path, minutes: float = 8) -> list[tuple[float, float]]:
+    """Cut long narration at quiet spots, as (start, end), so no single piece is too much to transcribe."""
+    rate, size = 16000, wav.stat().st_size
+    total = max(0.0, (size - 44) / 2 / rate)
+    cuts, look = [0.0], 45
+    while total - cuts[-1] > minutes * 90:
+        at = cuts[-1] + minutes * 60 - look
+        with open(wav, "rb") as f:
+            f.seek(44 + int(at * rate) * 2)
+            raw = np.frombuffer(f.read(look * rate * 2), "<i2").astype(np.float32)
+        step = rate // 4
+        loud = np.abs(raw[:len(raw) // step * step]).reshape(-1, step).mean(1)
+        calm = np.convolve(loud, np.ones(3), "same")
+        cuts.append(at + (int(calm[1:-1].argmin()) + 1.5) / 4)
+    return list(zip(cuts, [*cuts[1:], total], strict=True))
+
+
+def cut_audio(wav: Path, start: float, end: float, dst: Path) -> Path:
+    _run(["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(wav), "-c", "copy",
+          str(dst)])
+    return dst
 
 
 def frame(video: Path, t: float, dst: Path, width: int | None = None) -> Path:
@@ -305,9 +328,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         else:
             alone.append(c)
     acts = sorted(acts + alone, key=lambda a: a.t)
-    if len(acts) > limit:
-        keep = sorted(acts, key=lambda a: (a.kind != "change", a.weight), reverse=True)[:limit]
-        acts = sorted(keep, key=lambda a: a.t)
+    acts = _condense(acts, min(limit, 60 + round(duration / 60 * 7)))
     for i, a in enumerate(acts):
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
@@ -315,6 +336,52 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         settled = a.end + 0.25 if a.kind != "click" else max(a.end, a.t + 0.9)
         a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
     return acts
+
+
+def _condense(acts: list[Moment], budget: int) -> list[Moment]:
+    """Join closely related moments, so an hour of work becomes a guide someone can follow. Nothing is dropped."""
+    def join(a: Moment, b: Moment) -> Moment:
+        box = b.box or a.box
+        if a.box and b.box:
+            x, y = min(a.box[0], b.box[0]), min(a.box[1], b.box[1])
+            box = [x, y, max(a.box[0] + a.box[2], b.box[0] + b.box[2]) - x, max(a.box[1] + a.box[3], b.box[1] + b.box[3]) - y]
+        out = replace(a, end=max(a.end, b.end), weight=max(a.weight, b.weight), box=box, extra=dict(a.extra))
+        if keyed(b) and a.kind == "change" and not keyed(a):
+            out.end = max(b.end, a.t + 1.3)  # a click, then typing: the finished text is what matters
+        return out
+
+    def keyed(m: Moment) -> bool:
+        return m.kind == "typing" or bool(m.extra.get("keyboard"))
+
+    # One stretch of typing is one action, however often the typist paused.
+    out: list[Moment] = []
+    for m in acts:
+        if out and keyed(m) and keyed(out[-1]) and m.weight < 0.05 and m.t - out[-1].end < 2.5 and m.end - out[-1].t < 40:
+            out[-1] = join(out[-1], m)
+        else:
+            out.append(m)
+
+    def cost(a: Moment, b: Moment) -> float:
+        apart = a.x is not None and b.x is not None and abs(a.x - b.x) + abs(a.y - b.y) > 0.03
+        return (b.t - a.end) + (b.end - a.t) / 6 + 6 * apart + 40 * min(b.weight, 0.5) + 12 * (b.kind in ("click", "shortcut"))
+
+    while len(out) > budget:
+        # Join the cheapest neighbours, several at a time, never the same moment twice in one round.
+        order = sorted(range(len(out) - 1), key=lambda i: cost(out[i], out[i + 1]))
+        chosen: set[int] = set()
+        for i in order[:max(1, len(out) // 8)]:
+            if len(out) - len(chosen) > budget and not {i - 1, i + 1} & chosen:
+                chosen.add(i)
+        merged, i = [], 0
+        while i < len(out):
+            if i in chosen:
+                merged.append(join(out[i], out[i + 1]))
+                i += 2
+            else:
+                merged.append(out[i])
+                i += 1
+        out = merged
+    return out
 
 
 def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Moment]:

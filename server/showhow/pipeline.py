@@ -199,7 +199,7 @@ def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
 
 def process(job: dict) -> None:
     rec_id, path = job["id"], folder(job["id"])
-    began, step = time.time(), Progress(rec_id)
+    began, step, memory = time.time(), Progress(rec_id), Memory(path)
     events = json.loads(job["events"] or "[]")
     crop = json.loads(job["crop"]) if job["crop"] else None
     raw, video = path / "raw.bin", path / "video.mp4"
@@ -224,12 +224,18 @@ def process(job: dict) -> None:
         wav = path / "audio.wav"
         try:
             if media.extract_audio(video, wav):
-                speech = ai.transcribe(wav)
+                parts = media.split_speech(wav)
+                for i, (a, b) in enumerate(parts):
+                    step("listening", i / len(parts))
+                    piece = media.cut_audio(wav, a, b, path / "piece.wav") if len(parts) > 1 else wav
+                    speech += [{**s, "start": s["start"] + a, "end": s["end"] + a}
+                               for s in memory.ask(f"speech {a:.1f}", lambda piece=piece: ai.transcribe(piece))]
         except Exception as exc:  # a guide without narration is still a good guide
             print(f"pipeline: narration skipped for {rec_id}: {exc}", flush=True)
             warning = "What you said couldn't be transcribed, so this guide only uses what was on screen."
         finally:
             wav.unlink(missing_ok=True)
+            (path / "piece.wav").unlink(missing_ok=True)
     db.update(rec_id, transcript=speech)
 
     # 3. The moments that matter.
@@ -242,7 +248,7 @@ def process(job: dict) -> None:
     # 4. Look at each one.
     tmpdir = path / "tmp"
     tmpdir.mkdir(exist_ok=True)
-    notes, previous = [], ""
+    notes, previous, missed = [], "", 0
     try:
         for i, m in enumerate(moments):
             step("watching", i / len(moments))
@@ -251,7 +257,14 @@ def process(job: dict) -> None:
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg")
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
-            seen = ai.look(sheet, _hint(m), previous, said)
+            try:
+                seen = memory.ask(f"look {m.t:.3f} {m.end:.3f} {m.kind}",
+                                  lambda sheet=sheet, m=m, said=said, last=previous: ai.look(sheet, _hint(m), last, said))
+            except ai.BadAnswer:
+                missed += 1
+                if missed > max(3, len(moments) // 10):
+                    raise
+                continue  # one unreadable moment must not cost the whole guide
             if len(moments) > 1 and _ignorable(m, seen["useful"], said):
                 continue
             notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
@@ -263,12 +276,19 @@ def process(job: dict) -> None:
         step("writing")
         ai.unload(config.vision_model)
         told = " ".join(s["text"] for s in speech)
-        about = ai.overview(notes, told)
+        about = memory.ask(f"about {len(notes)}", lambda: ai.overview(notes, told))
         steps, size = [], 8
         for i in range(0, len(notes), size):
             step("writing", (i + 1) / (len(notes) + 1))
             batch = notes[i:i + size]
-            steps += _assemble(ai.refine(batch, about["title"], steps[-1]["title"] if steps else ""), batch)
+            last = steps[-1]["title"] if steps else ""
+            try:
+                written = memory.ask(f"write {batch[0]['m'].t:.3f} {batch[-1]['m'].t:.3f} {len(notes)}",
+                                     lambda batch=batch, last=last: ai.refine(batch, about["title"], last))
+            except ai.BadAnswer:
+                written = []  # the notes themselves are good enough to stand in
+            steps += _assemble(written, batch)
+        _add_sections(steps, about["title"])
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
         ai.unload(config.text_model, config.vision_model)
@@ -289,8 +309,52 @@ def process(job: dict) -> None:
     doc["title"] = title
     rev = (db.one("SELECT rev FROM recordings WHERE id=?", rec_id) or {"rev": 0})["rev"] + 1
     db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, error=warning, rev=rev, video_rev=rev)
+    (path / "progress.jsonl").unlink(missing_ok=True)
     print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
     notify.send(job["user_id"], "ready", "Your guide is ready", f"{title}, {len(steps)} step{'s' * (len(steps) != 1)}", rec_id)
+
+
+class Memory:
+    """Answers the AI already gave for a recording, so a restart or an outage doesn't cost hours of work."""
+
+    def __init__(self, folder: Path):
+        self.path, self.known = folder / "progress.jsonl", {}
+        if self.path.exists():
+            for line in self.path.read_text("utf-8").splitlines():
+                try:
+                    key, value = json.loads(line)
+                    self.known[key] = value
+                except ValueError:
+                    pass  # cut off halfway through writing
+
+    def ask(self, key: str, question):
+        if key not in self.known:
+            self.known[key] = question()
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write("\n" + json.dumps([key, self.known[key]]))
+        return self.known[key]
+
+
+def _add_sections(steps: list[dict], goal: str) -> None:
+    """Give a long guide headings. Short guides read better without."""
+    for s in steps:
+        s["section"] = ""
+    if len(steps) < 25:
+        return
+    size, previous, last = 45, "", -9
+    for i in range(0, len(steps), size):
+        batch = [(n + 1, steps[n]["title"]) for n in range(i, min(len(steps), i + size))]
+        try:
+            found = ai.sections(batch, goal, previous)
+        except ai.BadAnswer:
+            continue
+        for f in sorted(found, key=lambda f: f["first_step"]):
+            n, title = f["first_step"] - 1, f["title"].strip().rstrip(".")
+            if i <= n < i + len(batch) and title and title != previous and (n - last >= 4 or last < 0):
+                steps[n]["section"], previous, last = title, title, n
+    first = next((s for s in steps if s["section"]), None)
+    if first and first is not steps[0]:
+        steps[0]["section"], first["section"] = first["section"], "" if steps.index(first) < 4 else first["section"]
 
 
 def take_shot(rec_id: str, step_id: str, t: float) -> str:
