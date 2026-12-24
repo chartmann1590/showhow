@@ -265,11 +265,11 @@ def _copy(rec: dict, root: str) -> None:
         try:
             args = path, name, home["drive_id"], {"showhow": "file", "rec": rec_id}
             try:
-                sent = drive.upload(*args, old["drive_id"] if old else None)
+                sent = drive.upload(*args, old["drive_id"] if old else None, _meanwhile)
             except drive.Missing:
                 if not old:
                     raise
-                sent = drive.upload(*args)
+                sent = drive.upload(*args, between=_meanwhile)
         finally:
             if name == DATA:
                 path.unlink(missing_ok=True)
@@ -376,6 +376,14 @@ def back_up() -> None:
         if state()["level"] != "fine":
             _offload(_reached_goal)
     db.set_setting("backup_ok", time.time())
+
+
+def _meanwhile() -> None:
+    """A long video can take hours on a slow line. Space is looked after between its pieces."""
+    if state()["level"] != "fine":
+        tidy(True)
+        _offload(_reached_goal)
+    _watch_space()
 
 
 def _reached_goal() -> bool:
