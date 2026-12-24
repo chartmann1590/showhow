@@ -182,9 +182,11 @@ def test_titles_are_sentence_case_but_keep_names_from_the_screen():
 def test_the_exact_change_is_outlined_for_the_model(tmp_path):
     before = Image.new("RGB", (1280, 720), "white")
     after = before.copy()
-    assert pipeline._changed(before, after) is None
+    assert pipeline._changed(before, after) == []
     after.paste("black", (640, 360, 660, 380))
-    x, y, w, h = pipeline._changed(before, after)
+    after.paste("black", (100, 100, 108, 108))
+    x, y, w, h = pipeline._changed(before, after)[0]
+    assert len(pipeline._changed(before, after)) == 2
     assert 0.49 < x <= 0.5 and 0.49 < y <= 0.5 and w < 0.03 and h < 0.05
     before.save(tmp_path / "b.png")
     after.save(tmp_path / "a.png")
@@ -194,7 +196,7 @@ def test_the_exact_change_is_outlined_for_the_model(tmp_path):
 
 
 def test_only_small_unnarrated_changes_can_be_dropped():
-    small, page = (media.Moment(1, 2, "change", weight=w) for w in (0.004, 0.027))
+    small, page = (media.Moment(1, 2, "change", weight=w) for w in (0.002, 0.027))
     assert pipeline._ignorable(small, False, "")
     assert not pipeline._ignorable(small, True, "")
     assert not pipeline._ignorable(small, False, "Now I open the menu")

@@ -311,7 +311,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
     for i, a in enumerate(acts):
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
-        a.before = max(0.0, a.t - (0.12 if a.kind == "click" else 0.2 if a.x is not None else 0.35))
+        a.before = max(0.0, a.t - (0.12 if a.kind == "click" else a.extra.get("rest", 0.35)))
         settled = a.end + 0.25 if a.kind != "click" else max(a.end, a.t + 0.9)
         a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
     return acts
@@ -337,7 +337,9 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
     def near(a, b, by: float) -> bool:
         return bool(a and b) and b[0] is not None and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
 
-    travels = [i for i, _ in moves]
+    # Letters appearing can look like one jump of the pointer. Real travel lasts several frames.
+    seen_at = {i for i, _ in moves}
+    travels = [i for i in seen_at if i + 1 in seen_at]
     out: list[Moment] = []
     for c in changes:
         # The pointer can change shape or vanish for an instant as it clicks, so look back a little.
@@ -362,9 +364,14 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
             m = Moment(t if spot or k else c.t, max(end, t), "change", weight=c.weight, box=c.box)
             if spot:
                 m.x, m.y = spot
+                # A menu closes the instant it is clicked. Go back as far as the pointer was already resting there.
+                k = next((k for k in range(1, 5) if spots.get(i - k)), 1)
+                while k < 4 and near(spots.get(i - k - 1), spot, 0.006):
+                    k += 1
+                m.extra["rest"] = k / FPS
             if out:
                 # Nothing was clicked elsewhere, so the keyboard did it: typing, Enter, Tab, a shortcut.
-                rested = not any(out[-1].t * FPS < j <= i for j in travels)
+                rested = not any(out[-1].t * FPS < j < i for j in travels)
                 m.extra["keyboard"] = near(spot, (out[-1].x, out[-1].y), 0.004) if spot and out[-1].x is not None else rested
                 if m.extra["keyboard"] and not spot:
                     m.x, m.y = out[-1].x, out[-1].y

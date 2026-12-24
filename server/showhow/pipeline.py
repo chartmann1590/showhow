@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import ai, db, media, notify
 from .config import config
+from .pointer import blobs
 
 _wake = threading.Event()
 _stop = threading.Event()
@@ -92,20 +93,18 @@ class Progress:
 SHEET_W, PANEL_H = 1024, 408
 
 
-def _changed(b: Image.Image, a: Image.Image) -> list[float] | None:
-    """The part of the screen that differs between two pictures, as fractions, or None when that is nothing."""
+def _changed(b: Image.Image, a: Image.Image) -> list[list[float]]:
+    """The separate parts of the screen that differ between two pictures, as fractions, the largest first."""
     cell = 8
     w, h = b.width // cell * cell, b.height // cell * cell
     x, y = (np.asarray(im.convert("L").crop((0, 0, w, h)), np.int16) for im in (b, a))
     diff = (np.abs(x - y) > 20).reshape(h // cell, cell, w // cell, cell).sum((1, 3)) >= 4
-    ys, xs = np.where(diff)
-    if not len(xs):
-        return None
-    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-    return [x0 * cell / b.width, y0 * cell / b.height, (x1 - x0) * cell / b.width, (y1 - y0) * cell / b.height]
+    found = sorted(blobs(diff, 2), key=lambda s: -int(diff[s[1]:s[3], s[0]:s[2]].sum()))
+    return [[x0 * cell / b.width, y0 * cell / b.height, (x1 - x0) * cell / b.width, (y1 - y0) * cell / b.height]
+            for x0, y0, x1, y1 in found]
 
 
-def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outline: bool = False) -> Image.Image:
+def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outline: list | tuple = ()) -> Image.Image:
     """Cut a region out at full resolution, with some surroundings, sized for half the sheet."""
     w, h = SHEET_W // 2 - 4, PANEL_H
     cx, cy = (box[0] + box[2] / 2) * im.width, (box[1] + box[3] / 2) * im.height
@@ -114,11 +113,11 @@ def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outli
     cw, ch = min(im.width, w * scale), min(im.height, h * scale)
     x, y = min(max(0, cx - cw / 2), im.width - cw), min(max(0, cy - ch / 2), im.height - ch)
     part = im.crop((int(x), int(y), int(x + cw), int(y + ch)))
-    if outline:
+    for o in outline:
         pad = 5 * scale
         ImageDraw.Draw(part).rectangle(
-            [box[0] * im.width - x - pad, box[1] * im.height - y - pad, (box[0] + box[2]) * im.width - x + pad,
-             (box[1] + box[3]) * im.height - y + pad], outline=(0, 110, 255), width=max(2, int(2 * scale)))
+            [o[0] * im.width - x - pad, o[1] * im.height - y - pad, (o[0] + o[2]) * im.width - x + pad,
+             (o[1] + o[3]) * im.height - y + pad], outline=(0, 110, 255), width=max(2, int(2 * scale)))
     if ring:
         d = ImageDraw.Draw(part)
         rx, ry, r = ring[0] * im.width - x, ring[1] * im.height - y, 24 * scale
@@ -140,24 +139,32 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
     font = ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 17)
     click = m.x is not None
     spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
-    exact = _changed(b, a) if b.size == a.size else None
-    changed = next((c for c in (exact, m.box) if c and c[2] * c[3] < 0.6), spot)
+    parts = [p for p in (_changed(b, a) if b.size == a.size else []) if p[2] * p[3] < 0.6][:3]
+    changed = next((c for c in (*parts[:1], m.box) if c and c[2] * c[3] < 0.6), spot)
+    # One small change right beside the pointer says more than what happens to be under it.
+    m.extra["beside"] = bool(click and parts and parts[0][2] * parts[0][3] < 0.02 and sum(p[2] * p[3] for p in parts) < 0.03
+                             and parts[0][1] - 0.02 < m.y < parts[0][1] + parts[0][3] + 0.02)
     top = PANEL_H + 24
     d.text((6, 1), "BEFORE (close-up)", (190, 20, 0), font)
     d.text((SHEET_W // 2 + 10, 1), "AFTER (close-up)", (0, 90, 160), font)
     d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(_closeup(b, spot, (m.x, m.y) if click else None), (0, 24))
-    sheet.paste(_closeup(a, changed, outline=changed is exact), (SHEET_W // 2 + 4, 24))
+    sheet.paste(_closeup(a, changed, outline=parts), (SHEET_W // 2 + 4, 24))
     sheet.paste(full, (0, top + 24))
     sheet.save(dst, quality=92)
     return dst
+
+
+def _beside(m: media.Moment) -> str:
+    return (" The only thing that changed is in the blue outline, on the same row. That is the control they used, even if "
+            "something else is closer to the circle.") if m.extra.get("beside") else ""
 
 
 def _hint(m: media.Moment) -> str:
     if m.kind == "click":
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
-        return f"the user {verb} the control inside the red circle in the BEFORE close-up."
+        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _beside(m)
     if m.kind == "typing":
         return "the user typed on the keyboard. Copy the new text in the blue outline letter by letter."
     if m.kind == "shortcut":
@@ -165,10 +172,11 @@ def _hint(m: media.Moment) -> str:
     if m.extra.get("keyboard"):
         return ("the mouse did not move since the previous step, so the user most likely used the keyboard. If new text "
                 "appeared in the blue outline, they typed it: copy it letter by letter. Otherwise they pressed a key "
-                "such as Enter, Tab or Escape, or a shortcut. Describe what it did. Do not say they clicked.")
+                "such as Enter, Tab or Escape, or a shortcut. Describe what it did. Do not say they clicked. Toolbars and "
+                "side panels often change by themselves, so do not name a button in them.")
     if m.x is not None:
         return ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, "
-                "so that is most likely the control the user clicked.")
+                "so that is most likely the control the user clicked.") + _beside(m)
     b = m.box or [0, 0, 1, 1]
     if b[2] * b[3] > 0.5:
         return "most of the screen changed."
@@ -186,7 +194,7 @@ def _how(m: media.Moment) -> str:
 
 def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
-    return m.kind == "change" and not useful and not said and m.weight < 0.02
+    return m.kind == "change" and not useful and not said and m.weight < 0.003
 
 
 def process(job: dict) -> None:

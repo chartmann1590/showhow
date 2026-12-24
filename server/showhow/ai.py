@@ -73,7 +73,7 @@ LOOK = {"type": "object", "required": ["app", "control", "what_changed", "title"
 
 LOOK_SYSTEM = """You watch a screen recording and document one action the user took, for a step-by-step guide.
 You get one picture with three panels: a close-up just before the action, a close-up of what changed just after it
-(the exact change is outlined in blue when it is small), and the whole screen after it.
+(what changed is outlined in blue), and the whole screen after it.
 - app: the name of the application or website in use, as shown on screen. Not a page or a button.
 - control: the exact label of the button, menu, field, tab or icon the user used, copied from the screen.
   When nothing is right under the red circle, it is the control on that row that changed, such as a box now ticked.
