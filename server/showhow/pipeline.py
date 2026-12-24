@@ -27,7 +27,7 @@ def folder(rec_id: str) -> Path:
 
 
 def enqueue(rec_id: str) -> None:
-    db.update(rec_id, status="queued", stage="", progress=0, error=None)
+    db.update(rec_id, status="queued", stage="", progress=0, eta=None, error=None)
     _wake.set()
 
 
@@ -90,6 +90,7 @@ class Progress:
         db.update(self.id, status="processing", stage=stage, progress=round(a + (b - a) * fraction, 4))
 
 
+QUICK = 60  # guides with more moments than this are written by the faster model
 SHEET_W, PANEL_H = 1024, 408
 
 
@@ -140,6 +141,8 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
     click = m.x is not None
     spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
     parts = [p for p in (_changed(b, a) if b.size == a.size else []) if p[2] * p[3] < 0.6][:3]
+    if m.extra.get("typed") and (m.kind == "typing" or m.extra.get("keyboard") or not click):
+        parts = [m.extra["typed"]]  # side panels change too while someone types, and only distract
     changed = next((c for c in (*parts[:1], m.box) if c and c[2] * c[3] < 0.6), spot)
     # One small change right beside the pointer says more than what happens to be under it.
     m.extra["beside"] = bool(click and parts and parts[0][2] * parts[0][3] < 0.02 and sum(p[2] * p[3] for p in parts) < 0.03
@@ -169,6 +172,9 @@ def _hint(m: media.Moment) -> str:
         return "the user typed on the keyboard. Copy the new text in the blue outline letter by letter."
     if m.kind == "shortcut":
         return f"the user pressed {m.keys}."
+    if m.extra.get("typed") and (m.extra.get("keyboard") or m.x is None):
+        return ("the user typed on the keyboard, in the blue outline of the AFTER close-up. Copy the new text there letter by "
+                "letter and give it in the title and instruction. Ignore toolbars and side panels.")
     if m.extra.get("keyboard"):
         return ("the mouse did not move since the previous step, so the user most likely used the keyboard. If new text "
                 "appeared in the blue outline, they typed it: copy it letter by letter. Otherwise they pressed a key "
@@ -194,6 +200,9 @@ def _how(m: media.Moment) -> str:
 
 def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
+    if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.02:
+        # Some key was pressed and little happened: anything written about it would be a guess.
+        return m.kind == "change" and not said
     return m.kind == "change" and not useful and not said and m.weight < 0.003
 
 
@@ -250,8 +259,15 @@ def process(job: dict) -> None:
     tmpdir.mkdir(exist_ok=True)
     notes, previous, missed = [], "", 0
     try:
+        started, fresh = time.time(), len(memory.known)
         for i, m in enumerate(moments):
             step("watching", i / len(moments))
+            looked = len(memory.known) - fresh
+            if looked >= 3:
+                left = len(moments) - i
+                pace = (time.time() - started) / looked
+                db.update(rec_id, eta=time.time() + left * pace + len(moments) * (3 if len(moments) > QUICK else 9)
+                          + info["duration"] * 0.15 + 40)
             before = media.frame(video, m.before, tmpdir / "before.jpg")
             after = media.frame(video, m.after, tmpdir / "after.jpg")
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg")
@@ -284,7 +300,7 @@ def process(job: dict) -> None:
             last = steps[-1]["title"] if steps else ""
             try:
                 written = memory.ask(f"write {batch[0]['m'].t:.3f} {batch[-1]['m'].t:.3f} {len(notes)}",
-                                     lambda batch=batch, last=last: ai.refine(batch, about["title"], last))
+                                     lambda batch=batch, last=last: ai.refine(batch, about["title"], last, len(notes) > QUICK))
             except ai.BadAnswer:
                 written = []  # the notes themselves are good enough to stand in
             steps += _assemble(written, batch)
@@ -308,7 +324,7 @@ def process(job: dict) -> None:
     title = job["title"] if db.get_setting(f"named:{rec_id}") else about["title"]
     doc["title"] = title
     rev = (db.one("SELECT rev FROM recordings WHERE id=?", rec_id) or {"rev": 0})["rev"] + 1
-    db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, error=warning, rev=rev, video_rev=rev)
+    db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, eta=None, error=warning, rev=rev, video_rev=rev)
     (path / "progress.jsonl").unlink(missing_ok=True)
     print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
     notify.send(job["user_id"], "ready", "Your guide is ready", f"{title}, {len(steps)} step{'s' * (len(steps) != 1)}", rec_id)

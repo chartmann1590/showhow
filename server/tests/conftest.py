@@ -69,7 +69,7 @@ def fake_ai(monkeypatch):
     monkeypatch.setattr(ai, "overview", lambda n, t: {"title": "Make a note", "summary": "S <b>", "purpose": "P",
                                                       "prerequisites": ["An account"], "outcome": "Done."})
     # A sloppy reply: a repeated note, one that doesn't exist, and the rest missing.
-    monkeypatch.setattr(ai, "refine", lambda n, g, p: [
+    monkeypatch.setattr(ai, "refine", lambda n, g, p, quick=False: [
         {"from": [1, 1, 99], "title": "Select New.", "instruction": "Select **New**.", "result": "", "tip": "Tip",
          "caption": "Selecting <New> {now}"}])
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 SIZE = 56  # largest pointer, in pixels of the working frame
-MAX_WIDTH = 1920
+MAX_WIDTH = 1600
 
 
 @dataclass
@@ -164,6 +164,30 @@ def _fast(n: int) -> int:
         if m == 1:
             return n
         n += 1
+
+
+class Finder:
+    """Locate the pointer in one frame after another, doing the slow search of the whole picture only when needed."""
+
+    def __init__(self, sprites: list[Sprite]):
+        self.sprites, self.last, self.spot = sprites, None, None
+
+    def __call__(self, frame: np.ndarray) -> tuple[float, float] | None:
+        if self.last is not None and np.count_nonzero(np.abs(frame.astype(np.int16) - self.last) > 20) < 25:
+            return self.spot  # nothing moved, not even the pointer
+        spot = None
+        if self.spot:
+            h, w = frame.shape
+            x, y, r = int(self.spot[0] * w), int(self.spot[1] * h), 100
+            x0, y0 = max(0, x - r), max(0, y - r)
+            part = frame[y0:y + r, x0:x + r]
+            if min(part.shape) > SIZE * 2:
+                near = locate(part, self.sprites)
+                if near:
+                    spot = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
+        self.spot = spot or locate(frame, self.sprites)
+        self.last = frame
+        return self.spot
 
 
 def locate(frame: np.ndarray, sprites: list[Sprite]) -> tuple[float, float] | None:

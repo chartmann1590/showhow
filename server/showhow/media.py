@@ -218,6 +218,19 @@ def _peaks(jumps: list[tuple[int, int]]) -> list[int]:
     return sorted(i for i, _ in out) or [max(jumps, key=lambda j: j[1])[0]]
 
 
+def _typed(busy: np.ndarray, ys: int = 9, xs: int = 16) -> list[float] | None:
+    """Where letters kept appearing during a burst of change. Panels and pages change once, typing changes again and again."""
+    blocks = busy >= 3
+    blocks[-2:] = False  # counters in a status bar follow the cursor
+    if not blocks.any():
+        return None
+    count = {b: int(busy[b[1]:b[3], b[0]:b[2]].sum()) for b in pointer.blobs(blocks, 2)}
+    x0, y0, x1, y1 = max(count, key=count.get)
+    x0, x1 = max(0, x0 - 1), min(busy.shape[1], x1 + 1)
+    box = [x0 * xs / W, y0 * ys / H, (x1 - x0) * xs / W, (y1 - y0) * ys / H]
+    return box if box[2] * box[3] < 0.2 and box[3] < 0.35 else None
+
+
 def screen_changes(video: Path, duration: float, on_progress, moves: list | None = None) -> list[Moment]:
     """Group visual change into settled bursts, and follow the mouse pointer between them.
 
@@ -233,6 +246,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
     found: list[Moment] = []
     start, quiet, i = None, 0, 0
     jumps: list[tuple[int, int]] = []
+    busy = np.zeros((H // 9, W // 16), np.int32)
     pos, moved, at_start = None, -9.0, None
     try:
         while len(raw := p.stdout.read(W * H)) == W * H:
@@ -273,10 +287,13 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
             if total > CHANGED and start is None:
                 start, at_start = t, (pos, moved)
                 jumps = []
+                busy[:] = 0
             elif total <= CHANGED:
                 start = None
             if start is not None:
                 jumps.append((i - 1, n))
+                if 1 <= n < 2500 and not travelling:
+                    busy += now.reshape(H // 9, 9, W // 16, 16).any((1, 3))
             # A blinking caret can keep the screen from settling, but setting off with the pointer ends an action.
             if start is not None and (quiet >= 4 or t - start > 12 or (travelling and t - start >= 0.75)):
                 ys, xs = np.where(mask)
@@ -285,6 +302,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 m = Moment(start, t, "change", weight=total,
                            box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
                 m.extra["jumps"] = _peaks(jumps)
+                m.extra["typed"] = _typed(busy)
                 if at_start[0] and start - at_start[1] < 2.0:
                     m.x, m.y = at_start[0]
                 found.append(m)
@@ -328,7 +346,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         else:
             alone.append(c)
     acts = sorted(acts + alone, key=lambda a: a.t)
-    acts = _condense(acts, min(limit, 60 + round(duration / 60 * 7)))
+    acts = _condense(acts, min(limit, 60 + round(duration / 60 * 5)))
     for i, a in enumerate(acts):
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
@@ -340,12 +358,20 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
 
 def _condense(acts: list[Moment], budget: int) -> list[Moment]:
     """Join closely related moments, so an hour of work becomes a guide someone can follow. Nothing is dropped."""
+    def around(p: list[float], q: list[float]) -> list[float]:
+        x, y = min(p[0], q[0]), min(p[1], q[1])
+        return [x, y, max(p[0] + p[2], q[0] + q[2]) - x, max(p[1] + p[3], q[1] + q[3]) - y]
+
     def join(a: Moment, b: Moment) -> Moment:
         box = b.box or a.box
         if a.box and b.box:
-            x, y = min(a.box[0], b.box[0]), min(a.box[1], b.box[1])
-            box = [x, y, max(a.box[0] + a.box[2], b.box[0] + b.box[2]) - x, max(a.box[1] + a.box[3], b.box[1] + b.box[3]) - y]
+            box = around(a.box, b.box)
         out = replace(a, end=max(a.end, b.end), weight=max(a.weight, b.weight), box=box, extra=dict(a.extra))
+        p, q = a.extra.get("typed"), b.extra.get("typed")
+        if p and q:
+            out.extra["typed"] = around(p, q)
+        else:
+            out.extra["typed"] = p or q
         if keyed(b) and a.kind == "change" and not keyed(a):
             out.end = max(b.end, a.t + 1.3)  # a click, then typing: the finished text is what matters
         return out
@@ -353,11 +379,20 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
     def keyed(m: Moment) -> bool:
         return m.kind == "typing" or bool(m.extra.get("keyboard"))
 
+    def same_field(a: Moment, b: Moment) -> bool:
+        p, q = a.extra.get("typed"), b.extra.get("typed")
+        if a.kind == b.kind == "typing" or not q:
+            return True
+        return bool(p) and all(p[i] - gap < q[i] + q[i + 2] and q[i] < p[i] + p[i + 2] + gap
+                               for i, gap in ((0, 0.2), (1, 0.07)))
+
     # One stretch of typing is one action, however often the typist paused.
     out: list[Moment] = []
     for m in acts:
-        if out and keyed(m) and keyed(out[-1]) and m.weight < 0.05 and m.t - out[-1].end < 2.5 and m.end - out[-1].t < 40:
-            out[-1] = join(out[-1], m)
+        last = out[-1] if out else None
+        if last and keyed(m) and keyed(last) and same_field(last, m) and m.weight < 0.05 and m.t - last.end < 2.5 \
+                and m.end - last.t < 40:
+            out[-1] = join(last, m)
         else:
             out.append(m)
 
@@ -399,7 +434,8 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
     if not sprites:
         return changes
     wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(1, 6)}
-    spots = {i: pointer.locate(frame, sprites) for i, frame in pointer.frames(video, FPS, list(wanted), size)}
+    find = pointer.Finder(sprites)
+    spots = {i: find(frame) for i, frame in pointer.frames(video, FPS, list(wanted), size)}
 
     def near(a, b, by: float) -> bool:
         return bool(a and b) and b[0] is not None and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
@@ -428,7 +464,8 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
         for k, (i, spot) in enumerate(parts):
             t = i / FPS
             end = c.end if k == len(parts) - 1 else max(t, parts[k + 1][0] / FPS - 0.3)
-            m = Moment(t if spot or k else c.t, max(end, t), "change", weight=c.weight, box=c.box)
+            m = Moment(t if spot or k else c.t, max(end, t), "change", weight=c.weight, box=c.box,
+                       extra={"typed": c.extra.get("typed") if k == len(parts) - 1 else None})
             if spot:
                 m.x, m.y = spot
                 # A menu closes the instant it is clicked. Go back as far as the pointer was already resting there.

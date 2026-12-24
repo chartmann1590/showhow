@@ -4,7 +4,7 @@ export type Status = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed'
 export type Summary = {
   id: string; title: string; status: Status; stage: string; progress: number; error: string | null
   source: 'web' | 'desktop' | 'upload'; duration: number | null; created: number; updated: number
-  steps: number | null; shared: boolean; poster: boolean
+  steps: number | null; shared: boolean; poster: boolean; eta: number | null
 }
 export type Step = {
   id: string; section?: string; title: string; instruction: string; result: string; tip: string; caption: string

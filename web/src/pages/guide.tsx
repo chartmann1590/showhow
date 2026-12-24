@@ -206,6 +206,14 @@ export function StepView({ s, n, base, onPlay }: { s: Step; n: number; base: str
   )
 }
 
+function timeLeft(eta: number) {
+  const min = Math.ceil((eta - Date.now() / 1000) / 60)
+  if (min <= 1) return 'About a minute left'
+  if (min < 60) return `About ${min} minutes left`
+  const h = Math.floor(min / 60), m = Math.round((min % 60) / 5) * 5
+  return `About ${h} hour${h === 1 ? '' : 's'}${m ? ` ${m} minutes` : ''} left`
+}
+
 function Working({ rec }: { rec: Recording }) {
   const at = STAGES.indexOf(rec.stage)
   return (
@@ -213,8 +221,9 @@ function Working({ rec }: { rec: Recording }) {
       {rec.poster ? <img src={`/api/recordings/${rec.id}/files/poster.jpg`} alt="" /> : <div className="ph" />}
       <h1>{rec.stage ? stageLabel[rec.stage] : 'Waiting its turn'}</h1>
       <progress value={rec.progress} max={1} aria-label="Progress" />
+      {rec.eta != null && <p>{timeLeft(rec.eta)}</p>}
       <ol className="stages">{STAGES.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{i < at ? <Check size={13} strokeWidth={3} /> : i + 1}</span>{stageLabel[s]}</li>)}</ol>
-      <p className="muted">You can leave this page. We'll notify you when the guide is ready.</p>
+      <p className="muted">{(rec.duration ?? 0) > 1200 ? 'Long recordings can take a few hours. You can close this page, and we\'ll notify you when the guide is ready.' : 'You can leave this page. We\'ll notify you when the guide is ready.'}</p>
     </div>
   )
 }

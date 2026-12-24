@@ -31,7 +31,8 @@ def owned(rec_id: str, user: dict) -> dict:
 def summary(r: dict) -> dict:
     doc = json.loads(r["doc"]) if r["doc"] else None
     return {"id": r["id"], "title": r["title"], "status": r["status"], "stage": r["stage"], "progress": r["progress"],
-            "error": r["error"], "source": r["source"], "duration": r["duration"], "created": r["created"],
+            "error": r["error"], "source": r["source"], "eta": r["eta"] if r["status"] == "processing" else None,
+            "duration": r["duration"], "created": r["created"],
             "updated": r["updated"], "steps": len(doc["steps"]) if doc else None, "shared": bool(r["share_token"]),
             "poster": (pipeline.folder(r["id"]) / "poster.jpg").exists()}
 

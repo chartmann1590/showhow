@@ -204,13 +204,14 @@ def overview(items: list[dict], narration: str) -> dict:
                                      {"role": "user", "content": text}], OVERVIEW, 8192, 700)
 
 
-def refine(items: list[dict], goal: str, previous: str) -> list[dict]:
+def refine(items: list[dict], goal: str, previous: str, quick: bool = False) -> list[dict]:
+    """`quick` uses the vision model, which is smaller and already loaded, so long guides don't take all day."""
     text = f"The guide is called: {goal}\n"
     if previous:
         text += f"The step before these was: {previous}\n"
     text += f"\nNotes:\n{_notes(items)}\n\nWrite the final steps for these notes as JSON."
-    return _chat(config.text_model, [{"role": "system", "content": REFINE_SYSTEM},
-                                     {"role": "user", "content": text}], REFINE, 8192, 3000)["steps"]
+    return _chat(config.vision_model if quick else config.text_model,
+                 [{"role": "system", "content": REFINE_SYSTEM}, {"role": "user", "content": text}], REFINE, 6144, 3000)["steps"]
 
 
 def health() -> dict:

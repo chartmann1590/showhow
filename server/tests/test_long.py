@@ -120,3 +120,25 @@ def test_hours_of_clicks_are_accepted(member, clip):
     events = [{"type": "click", "t": i / 10, "x": 0.5, "y": 0.5} for i in range(60000)]
     assert member.post(f"/api/recordings/{rec}/finish", json={"events": events, "duration": 7200}).status_code == 200
     assert config.max_upload_mb >= 20000
+
+
+def test_typing_is_found_where_letters_keep_appearing():
+    busy = np.zeros((30, 30), int)
+    busy[10, 5:9] = 5  # letters, one after another
+    busy[2:28, 20:29] = 1  # a side panel that changed once
+    busy[29, 3] = 9  # the status bar
+    assert media._typed(busy) == pytest.approx([4 / 30, 10 / 30, 6 / 30, 1 / 30])
+    assert media._typed(np.ones((30, 30), int)) is None
+
+
+def test_text_in_different_boxes_stays_apart():
+    def typed(t, y):
+        return moment(t, x=0.5, y=0.5, weight=0.01, extra={"keyboard": True, "typed": [0.3, y, 0.2, 0.05]})
+    assert len(media._condense([typed(1, 0.2), typed(3, 0.25), typed(5, 0.6)], 99)) == 2
+
+
+def test_a_key_that_did_almost_nothing_is_left_out():
+    m = moment(1, weight=0.006, extra={"keyboard": True})
+    assert pipeline._ignorable(m, True, "") and not pipeline._ignorable(m, True, "I press Tab")
+    m.extra["typed"] = [0.1, 0.1, 0.1, 0.1]
+    assert not pipeline._ignorable(m, True, "") and "typed" in pipeline._hint(m)
