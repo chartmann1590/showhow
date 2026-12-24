@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from PIL import ImageFont
 
+from . import pointer
+
 FONTS = Path(__file__).parent / "assets" / "fonts"
 SAFE = ["-protocol_whitelist", "file,pipe"]
 
@@ -183,7 +185,17 @@ def _around(pointer: tuple[float, float]) -> tuple[slice, slice]:
     return slice(max(0, y - 4), y + 14), slice(max(0, x - 4), x + 12)
 
 
-def screen_changes(video: Path, duration: float, on_progress) -> list[Moment]:
+def _peaks(jumps: list[tuple[int, int]]) -> list[int]:
+    """Frames where the screen changed abruptly, as it does when a click lands. Usually just one."""
+    top = max(n for _, n in jumps)
+    out: list[tuple[int, int]] = []
+    for i, n in sorted(jumps, key=lambda j: -j[1]):
+        if n >= max(top * 0.05, 0.0015 * W * H) and all(abs(i - k) >= FPS // 2 for k, _ in out):
+            out.append((i, n))
+    return sorted(i for i, _ in out) or [max(jumps, key=lambda j: j[1])[0]]
+
+
+def screen_changes(video: Path, duration: float, on_progress, moves: list | None = None) -> list[Moment]:
     """Group visual change into settled bursts, and follow the mouse pointer between them.
 
     Each frame is compared with the last settled one, so slow changes such as typing add up instead
@@ -197,7 +209,8 @@ def screen_changes(video: Path, duration: float, on_progress) -> list[Moment]:
     ref = prev = last_mask = None
     found: list[Moment] = []
     start, quiet, i = None, 0, 0
-    pointer, moved, at_start = None, -9.0, None
+    jumps: list[tuple[int, int]] = []
+    pos, moved, at_start = None, -9.0, None
     try:
         while len(raw := p.stdout.read(W * H)) == W * H:
             cur = np.frombuffer(raw, np.uint8).reshape(H, W).astype(np.int16)
@@ -210,31 +223,39 @@ def screen_changes(video: Path, duration: float, on_progress) -> list[Moment]:
             n = int(now.sum())
             quiet = quiet + 1 if n / now.size < STILL else 0
             if 5 <= n <= POINTER_MAX:
+                if moves is not None and (len(moves) < 400 or i % 5 == 0):
+                    spots = pointer.blobs(now)
+                    if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
+                        moves.append((i - 1, [(b[0] / W, b[1] / H, b[2] / W, b[3] / H) for b in spots]))
                 fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
-                left = bool(pointer) and bool(now[_around(pointer)].any())
-                if pointer:
-                    fresh[_around(pointer)] = False
+                left = bool(pos) and bool(now[_around(pos)].any())
+                if pos:
+                    fresh[_around(pos)] = False
                 spot = _spot(fresh)
                 # A move always disturbs the old position. Carets and typed letters don't, so if track was
                 # lost, only a clear jump that continues the last motion counts.
                 trail = last_mask is not None and bool((now & last_mask).any())
-                far = spot and (not pointer or max(abs(spot[0] - pointer[0]) * W, abs(spot[1] - pointer[1]) * H) > 14)
+                far = spot and (not pos or max(abs(spot[0] - pos[0]) * W, abs(spot[1] - pos[1]) * H) > 14)
                 if spot and (left or (trail and far)):
-                    pointer, moved = spot, t
+                    pos, moved = spot, t
             mask = np.abs(cur - ref) > 16
-            if pointer:  # the pointer itself is not a change to the screen
-                mask[_around(pointer)] = False
+            if pos:  # the pointer itself is not a change to the screen
+                mask[_around(pos)] = False
             total = float(mask.mean())
             if total > CHANGED and start is None:
-                start, at_start = t, (pointer, moved)
+                start, at_start = t, (pos, moved)
+                jumps = []
             elif total <= CHANGED:
                 start = None
+            if start is not None:
+                jumps.append((i - 1, n))
             if start is not None and (quiet >= 4 or t - start > 12):
                 ys, xs = np.where(mask)
                 x0, x1 = np.percentile(xs, [2, 98])
                 y0, y1 = np.percentile(ys, [2, 98])
                 m = Moment(start, t, "change", weight=total,
                            box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
+                m.extra["jumps"] = _peaks(jumps)
                 if at_start[0] and start - at_start[1] < 2.0:
                     m.x, m.y = at_start[0]
                 found.append(m)
@@ -251,7 +272,10 @@ def screen_changes(video: Path, duration: float, on_progress) -> list[Moment]:
 
 
 def find_moments(video: Path, duration: float, events: list[dict], limit: int, on_progress=lambda p: None) -> list[Moment]:
-    changes = screen_changes(video, duration, on_progress)
+    moves: list = []
+    changes = screen_changes(video, duration, on_progress, moves)
+    if not events:
+        changes = _find_pointers(video, changes, moves)
     acts: list[Moment] = []
     alone: list[Moment] = []
     for e in sorted(events, key=lambda e: e["t"]):
@@ -281,10 +305,56 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
     for i, a in enumerate(acts):
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
-        a.before = max(0.0, a.t - (0.12 if a.kind == "click" else 0.35))
+        a.before = max(0.0, a.t - (0.12 if a.kind == "click" else 0.2 if a.x is not None else 0.35))
         settled = a.end + 0.25 if a.kind != "click" else max(a.end, a.t + 0.9)
         a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
     return acts
+
+
+def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Moment]:
+    """Work out what was clicked for changes seen without input tracking.
+
+    A menu lights up while the pointer is still travelling, so a burst of change can begin well before the
+    click. What counts is where the pointer was just before each abrupt jump. When it rested in two places
+    for two jumps, two things were clicked, and the burst is split.
+    """
+    if not changes or len(moves) < 2:
+        return changes
+    info = probe(video, "mov")
+    size = pointer.working_size(info["width"], info["height"])
+    sprites = pointer.learn(video, FPS, moves[::max(1, len(moves) // 60)], size)
+    if not sprites:
+        return changes
+    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in (1, 2)}
+    spots = {i: pointer.locate(frame, sprites) for i, frame in pointer.frames(video, FPS, list(wanted), size)}
+
+    def near(a, b, by: float) -> bool:
+        return bool(a and b) and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
+
+    out = []
+    for c in changes:
+        at = {i: spots.get(max(0, i - 1)) for i in c.extra["jumps"]}
+        # Things light up as the pointer passes over them. A click lands while it is still.
+        still = [i for i in at if not at[i] or near(at[i], spots.get(max(0, i - 2)), 0.004)]
+        jumps = still if any(at[i] for i in still) else list(at)[-1:]
+        parts: list[tuple[int, tuple | None]] = []
+        for i in jumps:
+            spot = at[i]
+            last = parts[-1][1] if parts else None
+            if parts and (not spot or near(spot, last, 0.012)):
+                continue
+            if parts and not last:
+                parts[-1] = (i, spot)
+            else:
+                parts.append((i, spot))
+        for k, (i, spot) in enumerate(parts):
+            t = i / FPS
+            end = c.end if k == len(parts) - 1 else max(t, parts[k + 1][0] / FPS - 0.3)
+            m = Moment(t if spot or k else c.t, max(end, t), "change", x=c.x, y=c.y, weight=c.weight, box=c.box)
+            if spot:
+                m.x, m.y = spot
+            out.append(m)
+    return out
 
 
 # --------------------------------------------------------------------- captions
