@@ -84,6 +84,7 @@ export function Guide() {
 
   return (
     <div className="page guide">
+      {rec.error && !draft && <div className="banner" role="status"><p>{rec.error}</p><button type="button" className="btn small" onClick={() => setDialog('retry')}>Write it again</button></div>}
       <div className="guide-bar">
         {draft ? (
           <><span className="editing"><Pencil size={16} aria-hidden />Editing</span>

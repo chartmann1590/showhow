@@ -49,11 +49,21 @@ def unload(*models: str) -> None:
 
 def transcribe(wav: Path) -> list[dict]:
     """Narration as [{start, end, text}]."""
-    with open(wav, "rb") as f:
-        r = httpx.post(f"{config.whisper_url}/inference", files={"file": ("audio.wav", f, "audio/wav")},
-                       data={"response_format": "verbose_json", "language": "auto"},
-                       timeout=httpx.Timeout(3600, connect=10))
-    r.raise_for_status()
+    # The narration model often shares a small GPU with the others and fails to load beside them.
+    for attempt in range(4):
+        unload(config.vision_model, config.text_model)
+        time.sleep(2 + 10 * attempt)
+        try:
+            with open(wav, "rb") as f:
+                r = httpx.post(f"{config.whisper_url}/inference", files={"file": ("audio.wav", f, "audio/wav")},
+                               data={"response_format": "verbose_json", "language": "auto"},
+                               timeout=httpx.Timeout(3600, connect=10))
+            r.raise_for_status()
+            break
+        except httpx.HTTPError as exc:
+            print(f"ai: narration attempt {attempt + 1} failed: {type(exc).__name__}", flush=True)
+            if attempt == 3:
+                raise
     out = []
     for s in r.json().get("segments", []):
         text = str(s.get("text", "")).strip()

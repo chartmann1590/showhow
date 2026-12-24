@@ -5,7 +5,7 @@ import zipfile
 import pytest
 from PIL import Image
 
-from showhow import db, media, pipeline
+from showhow import ai, db, media, pipeline
 from showhow.config import config
 
 
@@ -208,3 +208,29 @@ def test_many_frames_can_be_picked_from_a_long_recording(clip, tmp_path):
     out = tmp_path / "v.mp4"
     media.normalise(clip, out, None, None, lambda p: None)
     assert [i for i, _ in media.pointer.frames(out, 100, list(range(0, 800, 2)), (64, 36))] == list(range(0, 800, 2))
+
+
+def test_narration_waits_for_the_gpu_and_a_failure_is_shown(monkeypatch, tmp_path, member, ready):
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"x")
+    calls, busy = [], [500, 500]
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ai, "unload", lambda *m: calls.append(m))
+
+    def post(url, **_):
+        code = busy.pop() if busy else 200
+        said = {"segments": [{"start": 0, "end": 1, "text": "Hello"}]}
+        return ai.httpx.Response(code, json=said, request=ai.httpx.Request("POST", url))
+    monkeypatch.setattr(ai.httpx, "post", post)
+    assert ai.transcribe(wav)[0]["text"] == "Hello" and len(calls) == 3
+
+    def broken(_):
+        raise RuntimeError("no")
+    monkeypatch.setattr(ai, "transcribe", broken)
+    monkeypatch.setattr(media, "extract_audio", lambda *a: True)
+    monkeypatch.setattr(config, "whisper_url", "http://whisper")
+    probe = media.probe
+    monkeypatch.setattr(media, "probe", lambda *a: {**probe(*a), "audio": True})
+    pipeline.process(db.one("SELECT * FROM recordings WHERE id=?", ready))
+    rec = member.get(f"/api/recordings/{ready}").json()
+    assert rec["status"] == "ready" and "transcribed" in rec["error"]

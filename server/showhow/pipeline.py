@@ -218,7 +218,7 @@ def process(job: dict) -> None:
     media.frame(video, min(1.0, info["duration"] / 2), path / "poster.jpg", 960)
 
     # 2. Narration, when there is any.
-    speech = []
+    speech, warning = [], None
     step("listening")
     if info["audio"] and config.whisper_url:
         wav = path / "audio.wav"
@@ -227,6 +227,7 @@ def process(job: dict) -> None:
                 speech = ai.transcribe(wav)
         except Exception as exc:  # a guide without narration is still a good guide
             print(f"pipeline: narration skipped for {rec_id}: {exc}", flush=True)
+            warning = "What you said couldn't be transcribed, so this guide only uses what was on screen."
         finally:
             wav.unlink(missing_ok=True)
     db.update(rec_id, transcript=speech)
@@ -287,7 +288,7 @@ def process(job: dict) -> None:
     title = job["title"] if db.get_setting(f"named:{rec_id}") else about["title"]
     doc["title"] = title
     rev = (db.one("SELECT rev FROM recordings WHERE id=?", rec_id) or {"rev": 0})["rev"] + 1
-    db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, error=None, rev=rev, video_rev=rev)
+    db.update(rec_id, title=title, doc=doc, status="ready", stage="", progress=1, error=warning, rev=rev, video_rev=rev)
     print(f"pipeline: {rec_id} ready, {len(steps)} steps from {info['duration']:.0f}s in {time.time() - began:.0f}s", flush=True)
     notify.send(job["user_id"], "ready", "Your guide is ready", f"{title}, {len(steps)} step{'s' * (len(steps) != 1)}", rec_id)
 
