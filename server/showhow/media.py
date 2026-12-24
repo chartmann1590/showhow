@@ -159,6 +159,17 @@ def frame(video: Path, t: float, dst: Path, width: int | None = None) -> Path:
     return dst
 
 
+def frames(video: Path, start: float, end: float, most: int, folder: Path) -> list[Path]:
+    """Evenly spaced pictures between two times, the last one included."""
+    step = max(0.5, (end - start) / most)
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob("*.jpg"):
+        old.unlink()
+    _run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0, start):.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+          "-vf", f"fps={1 / step:.4f},scale='min(2560,iw)':-2", "-q:v", "2", str(folder / "%03d.jpg")], 300)
+    return [*sorted(folder.glob("*.jpg")), frame(video, end, folder / "last.jpg", 2560)]
+
+
 # -------------------------------------------------------------- finding moments
 @dataclass
 class Moment:
@@ -366,7 +377,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         else:
             alone.append(c)
     acts = sorted(acts + alone, key=lambda a: a.t)
-    acts = _condense(acts, min(limit, 60 + round(duration / 60 * 5)))
+    acts = _condense(acts, min(limit, 60 + round(duration / 60 * 9)))
     for i, a in enumerate(acts):
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
@@ -420,6 +431,11 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
             out[-1] = join(last, m)
         else:
             out.append(m)
+
+    # A menu that lights up an instant before the click on it is part of that click.
+    out = [m for m, then in zip(out, [*out[1:], None], strict=True)
+           if not (then and m.kind == then.kind == "change" and m.extra.get("keyboard") and not m.extra.get("typed")
+                   and m.end - m.t < 0.35 and then.t - m.end < 0.5 and then.x is not None and not keyed(then))]
 
     # Clicking into a field and filling it in is one action too, and the text only stands out against the empty field.
     pairs, out = out, []

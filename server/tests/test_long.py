@@ -221,3 +221,10 @@ def test_a_model_going_in_circles_is_not_waited_for(monkeypatch):
     with pytest.raises(ai.BadAnswer):
         ai._chat("m", [], {}, 1024, 10)
     assert len(asked) == 4
+
+
+def test_a_highlight_just_before_a_click_is_not_a_step():
+    glow = moment(1, 1.2, x=0.2, y=0.04, weight=0.09, extra={"keyboard": True})
+    click = moment(1.5, x=0.2, y=0.07, weight=0.09)
+    assert media._condense([glow, click], 99) == [click]
+    assert len(media._condense([glow, moment(3, x=0.2, y=0.07, weight=0.09)], 99)) == 2

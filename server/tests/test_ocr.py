@@ -1,0 +1,47 @@
+"""Reading typed text off the screen."""
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from showhow import media, ocr, pipeline
+
+pytestmark = pytest.mark.skipif(not ocr.available, reason="tesseract is not installed")
+FONT = ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 20)
+
+
+def screen(path, *texts, box=None):
+    im = Image.new("RGB", (1280, 720), "white")
+    d = ImageDraw.Draw(im)
+    d.text((40, 60), "Item", "black", FONT)
+    if box:
+        d.rectangle(box, fill="#dde6ff", outline="black")
+        d.text((box[0] + 30, box[1] + 30), "Save changes before closing", "black", FONT)
+    for x, y, text in texts:
+        d.text((x, y), text, "black", FONT)
+    im.save(path, quality=95)
+    return path
+
+
+def test_rows_of_values_are_read_in_order(tmp_path):
+    a, b, c = (40, 120, "Groceries"), (400, 120, "1178"), (40, 160, "Internet")
+    shots = [screen(tmp_path / f"{i}.png", *t) for i, t in enumerate([(), (a,), (a, b), (a, b, c)])]
+    assert ocr.entries(ocr.typed(shots, pipeline._changed), 75) == [["Groceries", "1178"], ["Internet"]]
+
+
+def test_a_formula_counts_and_its_result_does_not(tmp_path):
+    shots = [screen(tmp_path / "0.png"), screen(tmp_path / "1.png", (400, 120, "=SUM(B4:B9)")),
+             screen(tmp_path / "2.png", (400, 120, "3456"))]
+    read = ocr.entries(ocr.typed(shots, pipeline._changed), 60)
+    assert read and read[0][0].startswith("=SUM")
+
+
+def test_a_dialog_is_not_typing(tmp_path):
+    shots = [screen(tmp_path / "0.png"), screen(tmp_path / "1.png", box=(300, 200, 900, 560))]
+    assert ocr.typed(shots, pipeline._changed) == []
+
+
+def test_everything_read_reaches_the_guide():
+    m = media.Moment(1, 2, "change", extra={"keyboard": True, "certain": ["Internet", "292", "613"]})
+    note = {"m": m, "new_text": ""}
+    w = pipeline._with_text({"title": "Add the internet row", "instruction": "Type **292** in the Planned column."}, [note])
+    assert w["instruction"].endswith("Type **613**.")
+    assert pipeline._plain_typing(m, "Calc")["instruction"] == "Type **Internet**, **292** and **613**, one field after another."

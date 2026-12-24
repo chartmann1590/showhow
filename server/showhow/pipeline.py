@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, media, notify
+from . import ai, db, media, notify, ocr
 from .config import config
 from .pointer import blobs
 
@@ -90,6 +90,7 @@ class Progress:
         db.update(self.id, status="processing", stage=stage, progress=round(a + (b - a) * fraction, 4))
 
 
+MANY = 150  # with more moments than this, typing that was read with certainty isn't looked at as well
 QUICK = 60  # guides with more moments than this are written by the faster model
 SHEET_W, PANEL_H = 1024, 408
 
@@ -162,8 +163,44 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
     return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
 
 
+def _read_typing(video: Path, m: media.Moment, tmp: Path) -> None:
+    """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
+    if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 3)):
+        return
+    lines = ocr.typed(media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing"), _changed)
+    m.extra["read"] = ocr.entries(lines)[:12]
+    m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
+
+
+def _was_read(m: media.Moment) -> str:
+    if not m.extra.get("read"):
+        return ""
+    text = "; ".join(", ".join(ln) for ln in m.extra["read"])[:400]
+    return (f' Text recognition found this newly typed text, line by line: "{text}". It is reliable, except for letters '
+            "hidden by the mouse pointer. Give all of it in the instruction, and say which fields it goes into.")
+
+
+def _listed(things: list[str]) -> str:
+    bold = [f"**{t}**" for t in things]
+    return bold[0] if len(bold) == 1 else f"{', '.join(bold[:-1])} and {bold[-1]}"
+
+
+def _is_plain(m: media.Moment) -> bool:
+    return bool(m.extra.get("certain")) and _by_keyboard(m) and "fill" not in m.extra and m.weight < 0.03
+
+
+def _plain_typing(m: media.Moment, app: str) -> dict:
+    """The note for a stretch of typing that needs no picture to understand."""
+    things = m.extra["certain"]
+    return {"app": app, "control": "", "what_changed": "The text appeared.", "new_text": ", ".join(things), "useful": True,
+            "title": f"Type {things[0]}"[:80] + (" and more" if len(things) > 1 else ""),
+            "instruction": f"Type {_listed(things)}" + (", one field after another." if len(things) > 1 else ".")}
+
+
 def _look(sheet: Path, m: media.Moment, previous: str, said: str) -> dict:
-    seen = ai.look(sheet, _hint(m), previous, said)
+    seen = ai.look(sheet, _hint(m) + _was_read(m), previous, said)
+    if m.extra.get("certain") and _by_keyboard(m):
+        return {**seen, "useful": True, "new_text": "; ".join(", ".join(ln) for ln in m.extra["read"])}
     if m.extra.get("strip") and not seen.get("new_text", "").strip():
         parts = [sheet.with_name("strip-before.jpg"), sheet.with_name("strip-after.jpg")]
         with Image.open(sheet) as im:
@@ -375,11 +412,14 @@ def process(job: dict) -> None:
             else:
                 during = None
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
+            _read_typing(video, m, tmpdir)
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
                 seen = memory.ask(f"look {m.t:.3f} {m.end:.3f} {m.kind}",
-                                  lambda sheet=sheet, m=m, said=said, last=previous: _look(sheet, m, last, said))
+                                  lambda sheet=sheet, m=m, said=said, last=previous:
+                                  _plain_typing(m, notes[-1]["app"]) if len(moments) > MANY and notes and _is_plain(m)
+                                  else _look(sheet, m, last, said))
             except ai.BadAnswer:
                 missed += 1
                 if missed > max(3, len(moments) // 10):
@@ -516,7 +556,12 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
 def _with_text(w: dict, notes: list[dict]) -> dict:
     """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
     said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
+    missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and t.lower() not in said]
+    if missing:
+        return {**w, "instruction": f"{w['instruction'].strip()} Type {_listed(list(dict.fromkeys(missing)))}."}
     for n in notes:
+        if n["m"].extra.get("certain"):
+            continue
         text = n.get("new_text", "").strip()
         if _by_keyboard(n["m"]) and 0 < len(text) <= 120 and re.sub(r"\s+", " ", text).lower() not in said:
             w = {**w, "instruction": f"{w['instruction'].strip()} Type **{' '.join(text.split())}**."}
