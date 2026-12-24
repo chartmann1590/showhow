@@ -10,6 +10,10 @@
 
 **Already have a video?** Upload a WebM, MP4 or MOV from the Guides page.
 
+**Found a tutorial on YouTube?** Choose **YouTube link** on the Guides page and paste the address. Showhow saves the video, then watches and transcribes it like any recording. The guide names the video and its channel. It works best with screen tutorials. Private, age-restricted, members-only and live videos can't be used.
+
+Only use videos you're allowed to use: your own, ones with a license that permits it, or ones you have permission for. YouTube's terms also limit saving videos. Be careful about sharing a guide made from someone else's video.
+
 ### Tips for better guides
 
 - Do the task at a normal pace and pause for a second after each action.

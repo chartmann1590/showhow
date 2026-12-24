@@ -172,6 +172,7 @@ def session_info(request: Request):
     return {"user": user, "needs_setup": db.one("SELECT 1 FROM users LIMIT 1") is None,
             "allow_signup": bool(db.get_setting("allow_signup", False)),
             "password_login": bool(db.get_setting("password_login", True)) or not oidc["enabled"],
+            "youtube": config.youtube,
             "email_available": bool((db.get_setting("email", {}) or {}).get("enabled")),
             "sso": {"name": oidc["name"]} if oidc["enabled"] else None}
 

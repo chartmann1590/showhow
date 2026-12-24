@@ -191,6 +191,8 @@ Go through the notes in order and write the steps.
   clicking into a field and typing in it, or two notes about one typing session. Opening a menu and choosing from it is
   also one step, for example "In the **File** menu, click **Export**." Name every submenu on the way.
   Every note number appears exactly once.
+  People explain while they point, so neighbouring notes can repeat one action. Write it once, and give that step all
+  of their numbers.
 - title: starts with a verb, 3 to 8 words, in sentence case like "Open the invoices page", no full stop.
   Say what is achieved ("Add a new slide"), and never give two steps the same title.
 - instruction: 1 to 3 clear sentences in the second person. Put the exact names of buttons, menus and fields in **bold**.
@@ -217,15 +219,33 @@ def _spread(items: list, most: int) -> list:
     return items if len(items) <= most else [items[i * (len(items) - 1) // (most - 1)] for i in range(most)]
 
 
+INTRO = {"type": "object", "required": ["first_line"], "properties": {"first_line": {"type": "integer"}}}
+
+
+def intro(speech: list[dict]) -> float:
+    """When the introduction of a narrated recording is over, in seconds. Zero when it starts right away."""
+    text = "\n".join(f"{i}. {s['text']}" for i, s in enumerate(speech, 1))
+    try:
+        n = _chat(config.text_model, [
+            {"role": "system", "content": "These are the first lines of a spoken tutorial. Some begin with an introduction that "
+             "greets, or says what you will learn and why. Answer with the number of the first line that tells how to do "
+             "something, or 1 when there is no introduction."},
+            {"role": "user", "content": text}], INTRO, 4096, 100)["first_line"]
+    except BadAnswer:
+        return 0.0
+    return speech[n - 1]["start"] if 1 < n <= len(speech) else 0.0
+
+
 SECTIONS = {"type": "object", "required": ["sections"], "properties": {"sections": {
     "type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object",
     "required": ["first_step", "title"],
     "properties": {"first_step": {"type": "integer"}, "title": _s(70)}}}}}
 
 SECTIONS_SYSTEM = """You divide the steps of a long guide into sections, so readers can find their way.
-- A section covers one goal, usually 6 to 15 steps in a row. Start a new one where the goal, the page or the tool changes.
+- A section covers one goal, usually 8 to 20 steps in a row. Start a new one where the goal, the page or the tool changes.
 - first_step: the number of the step it starts with.
-- title: 2 to 7 words in sentence case that name the goal, for example "Set up the monthly budget". No numbers, no "Section".
+- title: 2 to 7 words in sentence case that name what all its steps achieve together, for example "Set up the February
+  budget". Never the name of a single step, such as "Select cell C10". No numbers, no "Section".
 If the first steps still belong to the section before, start with the next one that doesn't."""
 
 

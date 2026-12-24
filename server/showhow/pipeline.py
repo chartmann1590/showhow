@@ -1,4 +1,5 @@
 """Turns an uploaded recording into a guide. One job at a time, resumable after a restart."""
+import collections
 import difflib
 import json
 import re
@@ -12,14 +13,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, media, notify, ocr
+from . import ai, db, media, notify, ocr, youtube
 from .config import config
+from .light import relit
 from .pointer import blobs
 
 _wake = threading.Event()
 _stop = threading.Event()
 # Share of the progress bar each stage takes.
-STAGES = {"converting": (0.00, 0.15), "listening": (0.15, 0.20), "finding": (0.20, 0.27), "watching": (0.27, 0.75),
+STAGES = {"fetching": (0.00, 0.06), "converting": (0.06, 0.15),
+          "listening": (0.15, 0.20), "finding": (0.20, 0.27), "watching": (0.27, 0.75),
           "writing": (0.75, 0.90), "captioning": (0.90, 1.00)}
 
 
@@ -96,11 +99,16 @@ QUICK = 60  # guides with more moments than this are written by the faster model
 SHEET_W, PANEL_H = 1024, 408
 
 
-def _changed(b: Image.Image, a: Image.Image) -> list[list[float]]:
-    """The separate parts of the screen that differ between two pictures, as fractions, the largest first."""
+def _changed(b: Image.Image, a: Image.Image, light: bool = False) -> list[list[float]]:
+    """The separate parts of the screen that differ between two pictures, as fractions, the largest first.
+
+    Parts that only became darker or lighter don't count, unless `light` is set.
+    """
     cell = 8
     w, h = b.width // cell * cell, b.height // cell * cell
     x, y = (np.asarray(im.convert("L").crop((0, 0, w, h)), np.int16) for im in (b, a))
+    if not light:
+        x = relit(x, y)
     diff = (np.abs(x - y) > 20).reshape(h // cell, cell, w // cell, cell).sum((1, 3)) >= 4
     found = sorted(blobs(diff, 2), key=lambda s: -int(diff[s[1]:s[3], s[0]:s[2]].sum()))
     return [[x0 * cell / b.width, y0 * cell / b.height, (x1 - x0) * cell / b.width, (y1 - y0) * cell / b.height]
@@ -164,13 +172,22 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
     return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
 
 
-def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None) -> None:
+def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None,
+                 last: media.Moment | None = None) -> None:
     """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
     if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 1.5)):
         return
     shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
     later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
-    lines = ocr.typed(shots, _changed, later)
+    earlier = media.frame(video, last.before, tmp / "typing" / "earlier.jpg", 2560) if last and last.before < m.before else None
+    lines = ocr.typed(shots, _changed, later, (m.after - m.before) / max(1, len(shots) - 1), earlier)
+    if m.x is not None and len(lines) == 1 and len(lines[0]) == 1:
+        # One small word right where the pointer was. It didn't appear, the pointer left it.
+        word = lines[0][0]
+        with Image.open(shots[0]) as im:
+            x, y = m.x * im.width, m.y * im.height
+        if word.w < 2.5 * max(word.h, 14) and word.x - 14 < x < word.x + word.w and word.y - 14 < y < word.y + word.h:
+            lines = []
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
 
@@ -292,11 +309,26 @@ def _beside(m: media.Moment) -> str:
             "something else is closer to the circle.") if m.extra.get("beside") else ""
 
 
+def _read_label(m: media.Moment, pictures: list[Path]) -> None:
+    """Read the name of what was clicked. The pointer often covers it, so an earlier picture may show it better."""
+    if not ocr.available or m.x is None or _by_keyboard(m):
+        return
+    for picture in pictures:
+        with Image.open(picture) as im:
+            if text := ocr.label(im.convert("RGB"), m.x * im.width, m.y * im.height):
+                m.extra["label"] = text
+                return
+
+
+def _named(m: media.Moment) -> str:
+    return f' Text recognition reads "{m.extra["label"]}" right at that spot.' if m.extra.get("label") else ""
+
+
 def _hint(m: media.Moment) -> str:
     if m.kind == "click":
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
-        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _beside(m)
+        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _named(m) + _beside(m)
     if m.extra.get("strip"):
         did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
                "the user used the keyboard, so do not say they clicked.")
@@ -317,7 +349,7 @@ def _hint(m: media.Moment) -> str:
                 "side panels often change by themselves, so do not name a button in them.")
     if m.x is not None:
         return ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, "
-                "so that is most likely the control the user clicked.") + _beside(m)
+                "so that is most likely the control the user clicked.") + _named(m) + _beside(m)
     b = m.box or [0, 0, 1, 1]
     if b[2] * b[3] > 0.5:
         return "most of the screen changed."
@@ -351,6 +383,14 @@ def process(job: dict) -> None:
     events = json.loads(job["events"] or "[]")
     crop = json.loads(job["crop"]) if job["crop"] else None
     raw, video = path / "raw.bin", path / "video.mp4"
+
+    # 0. A video from a link.
+    origin = json.loads(job["origin"]) if job.get("origin") else None
+    if origin and not raw.exists() and not video.exists():
+        step("fetching")
+        origin |= youtube.fetch(origin["id"], path, lambda p: step("fetching", p))
+        db.update(rec_id, origin=origin, title=origin["title"])
+        job = {**job, "title": origin["title"]}
 
     # 1. A clean, seekable video. The upload is deleted once this exists.
     if raw.exists():
@@ -415,7 +455,10 @@ def process(job: dict) -> None:
             else:
                 during = None
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
-            _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None)
+            _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None,
+                         moments[i - 1] if i else None)
+            settled = moments[i - 1].after if i else 0.0
+            _read_label(m, [before, media.frame(video, settled, tmpdir / "settled.jpg")] if settled < m.before else [before])
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
@@ -439,6 +482,12 @@ def process(job: dict) -> None:
 
         # 5. Write it up.
         step("writing")
+        opening = [s for s in speech if s["start"] < min(120, info["duration"] / 4)]
+        if len(opening) > 3 and not all(n["useful"] for n in notes[:3]):
+            # Tutorials often start with a preview of what is to come. It isn't something to do yet.
+            begins = memory.ask("intro", lambda: ai.intro(opening))
+            notes = [n for n in notes if n["useful"] or n["m"].end > begins] or notes
+        notes = _fold(notes) or notes
         ai.unload(config.vision_model)
         told = " ".join(s["text"] for s in speech)
         about = memory.ask(f"about {len(notes)}", lambda: ai.overview(notes, told))
@@ -463,7 +512,7 @@ def process(job: dict) -> None:
     shots.mkdir()
     for s in steps:
         s["shot"] = take_shot(rec_id, s["id"], s["shot_t"])
-    doc = {**about, "apps": list(dict.fromkeys(n["app"] for n in notes if n["app"]))[:6], "steps": steps}
+    doc = {**about, "apps": _apps(notes), "steps": steps}
 
     # 6. Captions and the finished video.
     step("captioning")
@@ -519,7 +568,8 @@ def _add_sections(steps: list[dict], goal: str) -> None:
             continue
         for f in sorted(found, key=lambda f: f["first_step"]):
             n, title = f["first_step"] - 1, f["title"].strip().rstrip(".")
-            if i <= n < i + len(batch) and title and title != previous and (n - last >= 4 or last < 0):
+            apart = last < 0 or n - last >= (8 if len(steps) > 100 else 4)
+            if i <= n < i + len(batch) and title and title != previous and apart:
                 steps[n]["section"], previous, last = title, title, n
     first = next((s for s in steps if s["section"]), None)
     if first and first is not steps[0]:
@@ -535,6 +585,50 @@ def take_shot(rec_id: str, step_id: str, t: float) -> str:
     return name
 
 
+KINDS = set("""a an the menu submenu button field option options box tab text entry helper drop down dropdown section dialog area
+input bar icon list link item cell label to in on of""".split())
+
+
+def _same_control(a: str, b: str) -> bool:
+    """"Song title field" and "Song title" are one thing. "Cell B3" and "cell B4" are not."""
+    p, q = (set(re.findall(r"\w+", s.lower())) for s in (a, b))
+    p, q = p - KINDS or p, q - KINDS or q
+    return bool(p) and p == q
+
+
+def _fold(notes: list[dict]) -> list[dict]:
+    """Put moments about one thing together. People linger, point and explain, so a tutorial shows a button many times.
+
+    Pressing one button twice, or typing two things into one field, stays apart: only what the model called
+    unimportant, and typing that continues, joins the note before it.
+    """
+    out: list[dict] = []
+    for n in notes:
+        text = n.get("new_text", "").strip()
+        if not n["useful"] and not n["control"].strip() and not text and n["said"]:
+            continue  # talk over an unchanged screen
+        last = out[-1] if out else None
+        old = last.get("new_text", "").strip() if last else ""
+        gap = n["m"].t - last["parts"][-1]["m"].end if last else 99
+        grown = len(old) > 5 and len(text) > len(old) and gap < 3 and old.lower() in text.lower()  # whatever the field is called
+        if last and (grown or _same_control(last["control"], n["control"])) and gap < 30:
+            if old and text:
+                # Correcting or continuing within seconds is still the same typing.
+                soon = gap < 8 and not (n["useful"] and last["useful"])
+                join = soon or _mentions(text.lower(), old) or _mentions(old.lower(), text)
+            elif text:
+                join = "open" not in last["title"].lower()  # clicked into a field, then typed
+            else:
+                join = not n["useful"] or not last["useful"]
+            if join:
+                best = n if len(text) > len(old) or (not old and n["useful"] and not last["useful"]) else last
+                out[-1] = {**best, "parts": [*last["parts"], n], "useful": last["useful"] or n["useful"],
+                           "said": last["said"] if n["said"] in last["said"] else f"{last['said']} {n['said']}".strip()}
+                continue
+        out.append({**n, "parts": [n]})
+    return [{**n, "n": i + 1} for i, n in enumerate(out)]
+
+
 def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
     """Tie the written steps back to real moments. Every note is used exactly once, whatever the model says."""
     by_n = {n["n"]: n for n in notes}
@@ -545,7 +639,8 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if not ids:
             continue
         group = [by_n[i] for i in ids]
-        if not all(_same_action(a["m"], b["m"]) or _from_menu(a, b) for a, b in zip(group, group[1:], strict=False)):
+        if not all(_same_action(_parts(a)[-1]["m"], b["m"]) or _from_menu(a, b) or _aside(a, b)
+                   for a, b in zip(group, group[1:], strict=False)):
             continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
         out.append((w, group))
@@ -553,7 +648,12 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if n["n"] not in used:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
-    return [_step(_with_text(w, group), group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+    return [_step(_with_text(w, group), [p for n in group for p in _parts(n)])
+            for w, group in _join_twins(_join_menus(sorted(out, key=lambda s: s[1][0]["m"].t)))]
+
+
+def _parts(note: dict) -> list[dict]:
+    return note.get("parts") or [note]
 
 
 def _mentions(said: str, text: str) -> bool:
@@ -570,6 +670,9 @@ def _with_text(w: dict, notes: list[dict]) -> dict:
     """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
     said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
     missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and not _mentions(said, t)]
+    # Reading the same field twice can give the whole and a piece of it.
+    read = [t.lower() for n in notes for t in n["m"].extra.get("certain", [])]
+    missing = [t for t in missing if not any(t.lower() != o and t.lower() in o for o in read)]
     if missing:
         return {**w, "instruction": f"{w['instruction'].strip()} Type {_listed(list(dict.fromkeys(missing)))}."}
     for n in notes:
@@ -592,11 +695,42 @@ def _same_action(a: media.Moment, b: media.Moment) -> bool:
     return typed or b.t - a.end < 2.0
 
 
+def _aside(a: dict, b: dict) -> bool:
+    """The model saw nothing new here while the person was talking, so the writer may cover it with the step before."""
+    return not b.get("useful", True) and bool(b.get("said")) and b["m"].t - _parts(a)[-1]["m"].end < 20
+
+
 def _from_menu(a: dict, b: dict) -> bool:
     """Opening a menu and choosing from it reads best as one step."""
     opened = re.search(r"\b(re)?open\w*\b.*\b(menu|submenu|drop-?down)\b", f"{a['what_changed']} {a['title']}".lower())
     clicked = b["m"].x is not None and b["m"].kind in ("click", "change") and not b["m"].extra.get("keyboard")
     return bool(opened) and clicked and b["m"].t - a["m"].end < 8
+
+
+def _join_twins(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
+    """Two steps in a row with one title are one step, unless each did something of its own."""
+    out: list[tuple[dict, list[dict]]] = []
+    for w, notes in steps:
+        if out:
+            first, before = out[-1]
+            same = first["title"].strip().lower() == w["title"].strip().lower()
+            idle = not all(n.get("useful", True) for n in before + notes)
+            if same and idle and notes[0]["m"].t - _parts(before[-1])[-1]["m"].end < 20:
+                keep = max(first, w, key=lambda s: len(s["instruction"]))
+                out[-1] = ({**keep, "tip": first["tip"] or w["tip"]}, before + notes)
+                continue
+        out.append((w, notes))
+    return out
+
+
+def _pointed(m: media.Moment) -> bool:
+    """Whether the pointer shows where this happened. While someone types, it may be resting anywhere."""
+    if m.x is None:
+        return False
+    if m.kind != "change" or not m.extra.get("keyboard"):
+        return True
+    x, y, w, h = m.extra.get("typed") or m.box or (0, 0, 1, 1)
+    return x - 0.03 <= m.x <= x + w + 0.03 and y - 0.03 <= m.y <= y + h + 0.03
 
 
 def _join_menus(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
@@ -621,9 +755,15 @@ def _title(text: str, notes: list[dict]) -> str:
     return " ".join(w if i == 0 or not w.istitle() or w.strip(".,:") in names else w.lower() for i, w in enumerate(words))
 
 
+def _apps(notes: list[dict]) -> list[str]:
+    """The programs used, without the names the model came up with once or twice."""
+    count = collections.Counter(n["app"].strip() for n in notes if n["app"].strip())
+    return [a for a, k in count.most_common(6) if k >= max(2, 0.1 * len(notes))] or [a for a, _ in count.most_common(1)]
+
+
 def _step(w: dict, notes: list[dict]) -> dict:
     ms = [n["m"] for n in notes]
-    clicks = [m for m in ms if m.x is not None]
+    clicks = [m for m in ms if _pointed(m)]
     # A click is clearest just before it lands; typing and other changes are clearest once finished.
     lead = clicks[0] if clicks and ms[-1].x is not None else ms[-1]
     if len(notes) > 1 and _from_menu(notes[-2], notes[-1]):

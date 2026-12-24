@@ -24,8 +24,11 @@ rm -rf /opt/showhow/web/dist
 mv /opt/showhow/web/dist.new /opt/showhow/web/dist
 
 install -m 644 deploy/showhow.service /etc/systemd/system/showhow.service
+install -m 644 deploy/showhow-youtube.service deploy/showhow-youtube.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q showhow
+# YouTube changes often, and an old fetcher stops working.
+systemctl enable -q --now showhow-youtube.timer
 systemctl restart showhow
 for _ in $(seq 20); do
   curl -fsS "http://127.0.0.1:$(. /etc/showhow/showhow.env; echo "${SHOWHOW_PORT:-8080}")/api/health" >/dev/null 2>&1 && { echo "Showhow is running."; exit 0; }

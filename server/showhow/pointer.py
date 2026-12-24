@@ -141,7 +141,7 @@ def learn(video: Path, fps: int, moves: list[tuple[int, list[tuple[float, float,
             for old, new in (boxes, boxes[::-1]):
                 a, b = _cut(last[1], frame, old), _cut(frame, last[1], new)
                 # Only the pointer looks the same in both places and has some detail of its own.
-                if a and b and a.pixels[a.mask].std() > 12 and _same(a, b):
+                if a and b and min(a.pixels[a.mask].std(), b.pixels[b.mask].std()) > 30 and _same(a, b):
                     found += [a, b]
         last = (i, frame)
     kept: list[Sprite] = []
@@ -186,7 +186,9 @@ class Finder:
                 near = locate(part, self.sprites)
                 if near:
                     spot = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
-        if not spot and moved is not None:
+        # Something can look like a pointer that isn't one. If the real one shows up where the picture changed, that's it.
+        stayed = spot and self.spot and max(abs(spot[0] - self.spot[0]), abs(spot[1] - self.spot[1])) < 0.002
+        if moved is not None and (not spot or stayed):
             # It isn't where it was, so it is hidden or somewhere the picture changed. People type for minutes with it hidden.
             rows, cols = np.flatnonzero(moved.any(1)), np.flatnonzero(moved.any(0))
             x0, y0 = max(0, int(cols[0]) - SIZE * 2), max(0, int(rows[0]) - SIZE * 2)
@@ -194,7 +196,10 @@ class Finder:
             near = locate(part, self.sprites)
             if near:
                 h, w = frame.shape
-                spot = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
+                found = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
+                x, y = min(w - 1, int(found[0] * w)), min(h - 1, int(found[1] * h))
+                if not spot or moved[y:y + SIZE // 3, max(0, x - 2):x + SIZE // 4].mean() > 0.15:
+                    spot = found
         self.spot = spot or (locate(frame, self.sprites) if moved is None else None)
         self.last = frame
         return self.spot

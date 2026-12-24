@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep Showhow's YouTube fetcher up to date
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/showhow/.venv/bin/pip install -q --disable-pip-version-check --no-cache-dir --upgrade "yt-dlp[default]"

@@ -29,6 +29,12 @@ curl -s $S/api/recordings/$ID -H "$H" | jq '{status, stage, progress}'
 curl -s $S/api/recordings/$ID/export/pdf -H "$H" -o guide.pdf
 ```
 
+To make a guide from a YouTube video instead, send its address. The answer is the new recording:
+
+```bash
+curl -s $S/api/recordings/link -H "$H" -H 'Content-Type: application/json' -d '{"url":"https://youtu.be/VIDEO_ID"}'
+```
+
 A wrong offset returns `409` with the right one in `detail.offset`, so uploads can resume.
 
 `finish` also accepts:

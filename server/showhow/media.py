@@ -9,6 +9,7 @@ import numpy as np
 from PIL import ImageFont
 
 from . import pointer
+from .light import relit
 
 FONTS = Path(__file__).parent / "assets" / "fonts"
 SAFE = ["-protocol_whitelist", "file,pipe"]
@@ -160,14 +161,15 @@ def frame(video: Path, t: float, dst: Path, width: int | None = None) -> Path:
 
 
 def frames(video: Path, start: float, end: float, most: int, folder: Path) -> list[Path]:
-    """Evenly spaced pictures between two times, the last one included."""
+    """Evenly spaced pictures between two times, with exactly the first and the last moment."""
     step = max(0.5, (end - start) / most)
     folder.mkdir(exist_ok=True)
     for old in folder.glob("*.jpg"):
         old.unlink()
     _run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0, start):.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
           "-vf", f"fps={1 / step:.4f},scale='min(2560,iw)':-2", "-q:v", "2", str(folder / "%03d.jpg")], 300)
-    return [*sorted(folder.glob("*.jpg")), frame(video, end, folder / "last.jpg", 2560)]
+    between = sorted(folder.glob("*.jpg"))
+    return [frame(video, start, folder / "first.jpg", 2560), *between, frame(video, end, folder / "last.jpg", 2560)]
 
 
 # -------------------------------------------------------------- finding moments
@@ -282,6 +284,10 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 continue
             now = np.abs(cur - prev) > 16
             n = int(now.sum())
+            fading = n > 0.02 * now.size and (lit := relit(prev, cur)) is not prev
+            if fading:
+                now = np.abs(cur - lit) > 16
+                n = int(now.sum())
             quiet = quiet + 1 if n / now.size < STILL else 0
             travelling = False
             if 5 <= n <= POINTER_MAX:
@@ -291,7 +297,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 spots = pointer.blobs(now) if apart else []
                 if len(spots) == 2 and all(b[2] - b[0] <= 22 and b[3] - b[1] <= 24 for b in spots):
                     travelling = True
-                    if moves is not None:
+                    if moves is not None and not fading:  # the pointer looks different in another light
                         moves.append((i - 1, [(b[0] / W, b[1] / H, b[2] / W, b[3] / H) for b in spots]))
                 fresh = now & ~_grow(last_mask, 3) if last_mask is not None else now.copy()
                 left = bool(pos) and bool(now[_around(pos)].any())
@@ -305,6 +311,8 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 if spot and (left or (trail and far)):
                     pos, moved = spot, t
             mask = np.abs(cur - ref) > 16
+            if mask.mean() > 0.02:
+                mask = np.abs(cur - relit(ref, cur)) > 16
             if pos:  # the pointer itself is not a change to the screen
                 mask[_around(pos)] = False
             total = float(mask.mean())
@@ -491,7 +499,7 @@ def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: l
     sprites = pointer.learn(video, FPS, moves[::max(1, len(moves) // 60)], size)
     if not sprites:
         return changes
-    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(1, 6)}
+    wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(-1, 6)}
     find = pointer.Finder(sprites)
     spots = {}
     on_progress(0)
@@ -510,9 +518,17 @@ def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: l
     for c in changes:
         # The pointer can change shape or vanish for an instant as it clicks, so look back a little.
         seen = {i: next((k for k in range(1, 5) if spots.get(i - k)), 1) for i in c.extra["jumps"]}
-        at = {i: spots.get(max(0, i - k)) for i, k in seen.items()}
+        at, arrived = {i: spots.get(max(0, i - k)) for i, k in seen.items()}, set()
+        for i, spot in at.items():
+            # Quick hands click the instant they arrive. If it was on its way just before, where it stopped is what counts.
+            here = spots.get(i)
+            moving = spot and not near(spot, spots.get(max(0, i - seen[i] - 1)), 0.004)
+            if moving and here and near(here, spots.get(i + 1), 0.004):
+                at[i], arrived = here, arrived | {i}
+            elif moving and seen[i] > 1:
+                at[i] = None  # lost from sight on its way to somewhere else
         # Things light up as the pointer passes over them. A click lands while it is still.
-        still = [i for i in at if not at[i] or near(at[i], spots.get(max(0, i - seen[i] - 1)), 0.004)]
+        still = [i for i in at if not at[i] or i in arrived or near(at[i], spots.get(max(0, i - seen[i] - 1)), 0.004)]
         jumps = still if any(at[i] for i in still) else list(at)[-1:]
         parts: list[tuple[int, tuple | None]] = []
         for i in jumps:

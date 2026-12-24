@@ -2,12 +2,12 @@ import { LegalLinks } from './legal'
 import { Download, FileText, Film } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
-import { api, type Cue, type Doc } from '../api'
+import { api, type Cue, type Doc, type Origin } from '../api'
 import { Player, type PlayerHandle } from '../player'
 import { Logo, Menu, Rich, Spinner, useExport, useTitle } from '../ui'
 import { Contents, Head, StepView } from './guide'
 
-type SharedGuide = { title: string; doc: Doc; duration: number; updated: number; width: number; height: number; cues: Cue[]; author: string }
+type SharedGuide = { title: string; doc: Doc; origin: Origin | null; duration: number; updated: number; width: number; height: number; cues: Cue[]; author: string }
 
 export function Shared() {
   const { token } = useParams()
@@ -30,7 +30,7 @@ export function Shared() {
       <main className="page shared">
         <p className="muted">By {g.author}, updated {new Date(g.updated * 1000).toLocaleDateString(undefined, { dateStyle: 'long' })}</p>
         <article className="sop">
-          <Head doc={g.doc} />
+          <Head doc={g.doc} origin={g.origin} />
           <Player ref={player} src={`${base}/files/video.mp4`} poster={`${base}/files/poster.jpg`} cues={g.cues} steps={g.doc.steps} duration={g.duration} ratio={g.width / g.height} />
           <Contents steps={g.doc.steps} />
           <ol className="steps">{g.doc.steps.map((s, i) => (

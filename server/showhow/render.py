@@ -1,5 +1,6 @@
 """PDF and Markdown exports."""
 import html
+import json
 import os
 import re
 import threading
@@ -87,6 +88,7 @@ def pdf(rec: dict, doc: dict, author: str) -> Path:
         steps.append({**s, "src": shot.as_uri() if ratio else None, "ratio": ratio})
     page = _env.get_template("sop.html").render(
         doc=doc, steps=steps, author=author, duration=rec["duration"], ref=rec["id"][:8].upper(),
+        origin=json.loads(rec["origin"]) if rec.get("origin") else None,
         rev=rec["rev"], date=time.strftime("%B %-d, %Y", time.localtime(rec["updated"])))
     _atomic(dst, lambda p: HTML(string=page, base_url=str(ASSETS)).write_pdf(
         p, optimize_images=True, jpeg_quality=88, dpi=200, pdf_variant="pdf/ua-1"))
@@ -113,6 +115,9 @@ def markdown_zip(rec: dict, doc: dict) -> Path:
     if dst.exists():
         return dst
     out = [f"# {doc['title']}", "", doc["summary"], ""]
+    if rec.get("origin"):
+        o = json.loads(rec["origin"])
+        out += [f"Made from the YouTube video \"{o['title']}\"{' by ' + o['channel'] if o['channel'] else ''}: <{o['url']}>", ""]
     if doc["purpose"]:
         out += ["## Purpose", "", doc["purpose"], ""]
     if doc["prerequisites"]:
