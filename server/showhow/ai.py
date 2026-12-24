@@ -155,7 +155,8 @@ REFINE_SYSTEM = """You turn raw notes from a screen recording into the final ste
 Go through the notes in order and write the steps.
 - from: the note numbers a step covers. Combine neighbouring notes only when they are the same action, for example
   clicking into a field and typing in it, or two notes about one typing session. Opening a menu and choosing from it is
-  also one step, for example "In the **File** menu, click **Export**." Every note number appears exactly once.
+  also one step, for example "In the **File** menu, click **Export**." Name every submenu on the way.
+  Every note number appears exactly once.
 - title: starts with a verb, 3 to 8 words, in sentence case like "Open the invoices page", no full stop.
   Say what is achieved ("Add a new slide"), and never give two steps the same title.
 - instruction: 1 to 3 clear sentences in the second person. Put the exact names of buttons, menus and fields in **bold**.
@@ -169,6 +170,8 @@ def _notes(items: list[dict]) -> str:
     out = []
     for n in items:
         line = f"{n['n']}. [{n['app']}] {n['instruction']} (used: {n['control']}; {n['how']}; changed: {n['what_changed']})"
+        if n.get("new_text") and ("typed" in n["how"] or n["how"] == "keyboard"):
+            line += f' (typed: "{n["new_text"][:200]}")'
         if n.get("said"):
             line += f' (user said: "{n["said"][:240]}")'
         out.append(line)

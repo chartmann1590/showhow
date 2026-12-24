@@ -177,3 +177,11 @@ def test_clicking_a_field_and_filling_it_in_is_one_moment():
     assert pipeline._how(one[0]) == "clicked, then typed"
     assert len(media._condense([click, far], 99)) == 2
     assert not pipeline._ignorable(one[0], False, "", "1450")
+
+
+def test_the_last_key_is_told_from_a_letter():
+    letters = [(i, 20) for i in range(10, 30, 2)]
+    assert media._last_key(letters) is None
+    assert media._last_key([(5, 9000), *letters, (32, 200)]) == pytest.approx(32 / 8 - 0.15)
+    assert media._last_key([(0, 205), (6, 378)]) == pytest.approx(6 / 8 - 0.15)  # typed in a flash, then Enter
+    assert media._last_key([]) is None

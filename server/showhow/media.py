@@ -218,6 +218,18 @@ def _peaks(jumps: list[tuple[int, int]]) -> list[int]:
     return sorted(i for i, _ in out) or [max(jumps, key=lambda j: j[1])[0]]
 
 
+def _last_key(jumps: list[tuple[int, int]]) -> float | None:
+    """The time just before a final key such as Enter put the typed text away, if the burst ended that way."""
+    seen = [(i, n) for i, n in jumps if n >= 12]
+    if len(seen) < 2 or seen[-1][1] < 60:
+        return None
+    # It comes after a short pause, or changes much more than a letter does.
+    paused = seen[-1][0] - seen[-2][0] >= 3
+    if not paused and (len(seen) < 4 or seen[-1][1] < 2 * float(np.median([n for _, n in seen[:-1]]))):
+        return None
+    return seen[-1][0] / FPS - 0.15
+
+
 def _typed(busy: np.ndarray, ys: int = 9, xs: int = 16) -> list[float] | None:
     """Where letters kept appearing during a burst of change. Panels and pages change once, typing changes again and again."""
     blocks = busy >= 3
@@ -246,6 +258,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
     found: list[Moment] = []
     start, quiet, i = None, 0, 0
     jumps: list[tuple[int, int]] = []
+    trips: set[int] = set()  # frames in which only the pointer moved
     busy, touched = np.zeros((H // 9, W // 16), np.int32), np.zeros((H // 9, W // 16), bool)
     pos, moved, at_start = None, -9.0, None
     try:
@@ -286,12 +299,14 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
             total = float(mask.mean())
             if total > CHANGED and start is None:
                 start, at_start = t, (pos, moved)
-                jumps = []
+                jumps, trips = [], set()
                 busy[:], touched[:] = 0, False
             elif total <= CHANGED:
                 start = None
             if start is not None:
                 jumps.append((i - 1, n))
+                if travelling:
+                    trips.add(i - 1)
                 if 1 <= n < 2500 and not travelling:
                     cells = now.reshape(H // 9, 9, W // 16, 16).any((1, 3))
                     touched |= cells
@@ -305,7 +320,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 m = Moment(start, t, "change", weight=total,
                            box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
                 m.extra["jumps"] = _peaks(jumps)
-                m.extra["during"] = m.extra["jumps"][-1] / FPS - 0.15  # just before the last change, such as pressing Enter
+                m.extra["during"] = _last_key([j for j in jumps if j[0] not in trips])
                 m.extra["typed"] = _typed(np.where(touched, busy, 0)) if m.weight < 0.06 else None  # more than letters
                 if at_start[0] and start - at_start[1] < 2.0:
                     m.x, m.y = at_start[0]
@@ -417,6 +432,10 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
             whole.extra["fill"] = True
             whole.extra["during"] = m.extra.get("during")
             out[-1] = whole
+        elif m.x is not None and not keyed(m) and m.kind == "change" and m.weight < 0.08 and m.extra.get("during") \
+                and m.extra["during"] - m.t > 0.5 and m.end - m.t > 1:
+            m.extra["fill"] = True  # a quick click and typing that never paused in between
+            out.append(m)
         else:
             out.append(m)
 

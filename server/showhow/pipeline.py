@@ -146,9 +146,9 @@ def _strip(im: Image.Image, box: list[float], ring: tuple | None = None) -> Imag
 
 def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None:
     """The part of the screen to enlarge when the keyboard was used, or None when more than some text changed."""
-    if not _by_keyboard(m) or m.weight > 0.06:
+    if not _by_keyboard(m) or m.weight > (0.08 if "fill" in m.extra else 0.06):
         return None
-    parts = [p for p in parts if p[1] + p[3] < 0.95 or p[1] < 0.8]  # not the status bar
+    parts = [p for p in parts if p[1] < 0.9 and p[3] < 0.4]  # not the status bar, nor a column that lit up
     if m.extra.get("typed"):
         parts = [m.extra["typed"], *(p for p in parts if abs(p[1] - m.extra["typed"][1]) < 0.12)]
     if not parts:
@@ -272,6 +272,8 @@ def _ignorable(m: media.Moment, useful: bool, said: str, typed: str = "") -> boo
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
     if _by_keyboard(m) and typed.strip():
         return False
+    if m.extra.get("strip") and not useful and not said:
+        return True  # looked at closely, and nothing was typed
     if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.008:
         # Some key was pressed and little happened: anything written about it would be a guess.
         return m.kind == "change" and not said
@@ -481,7 +483,17 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if n["n"] not in used:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
-    return [_step(w, group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+    return [_step(_with_text(w, group), group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+
+
+def _with_text(w: dict, notes: list[dict]) -> dict:
+    """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
+    said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
+    for n in notes:
+        text = n.get("new_text", "").strip()
+        if _by_keyboard(n["m"]) and 0 < len(text) <= 120 and re.sub(r"\s+", " ", text).lower() not in said:
+            w = {**w, "instruction": f"{w['instruction'].strip()} Type **{' '.join(text.split())}**."}
+    return w
 
 
 def _same_action(a: media.Moment, b: media.Moment) -> bool:
