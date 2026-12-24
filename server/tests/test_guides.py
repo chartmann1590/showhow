@@ -248,3 +248,22 @@ def test_a_slow_export_is_polled_for(member, ready, monkeypatch):
         assert member.get(url).json() == {"ready": False}
     assert member.get(url).json() == {"ready": True}
     assert member.get(f"/api/recordings/{ready}/export/nonsense").status_code == 404
+
+
+def test_moments_about_one_thing_become_one_note():
+    def note(t, control, text="", useful=True, title="Do it", said="talk"):
+        return {"n": 0, "app": "App", "control": control, "new_text": text, "useful": useful, "title": title, "said": said,
+                "what_changed": "", "instruction": title, "m": media.Moment(t, t + 0.5, "change")}
+
+    def fold(*notes):
+        return [(n["control"], n["new_text"], len(n["parts"])) for n in pipeline._fold(list(notes))]
+
+    # Lingering on a button, then clicking a field and typing in it bit by bit.
+    assert fold(note(1, "Background"), note(3, "Background button", useful=False), note(6, "Song title"),
+                note(8, "Song title field", "Amazing"), note(10, "Song title", "Amazing Grace"),
+                note(12, "", useful=False)) == [("Background", "", 2), ("Song title", "Amazing Grace", 3)]
+    # Real repeats stay: the same button twice, other cells, other values, other menus, or much later.
+    for a, b in ((note(1, "Next"), note(3, "Next")), (note(1, "cell B3", "12"), note(3, "cell B4", "15")),
+                 (note(1, "Find", "Fuel"), note(3, "Find", "Rent")), (note(1, "Format"), note(3, "Number Format", useful=False)),
+                 (note(1, "Save"), note(60, "Save", useful=False))):
+        assert len(fold(a, b)) == 2

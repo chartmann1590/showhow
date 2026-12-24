@@ -1,4 +1,5 @@
 """Turns an uploaded recording into a guide. One job at a time, resumable after a restart."""
+import collections
 import difflib
 import json
 import re
@@ -454,6 +455,7 @@ def process(job: dict) -> None:
 
         # 5. Write it up.
         step("writing")
+        notes = _fold(notes) or notes
         ai.unload(config.vision_model)
         told = " ".join(s["text"] for s in speech)
         about = memory.ask(f"about {len(notes)}", lambda: ai.overview(notes, told))
@@ -478,7 +480,7 @@ def process(job: dict) -> None:
     shots.mkdir()
     for s in steps:
         s["shot"] = take_shot(rec_id, s["id"], s["shot_t"])
-    doc = {**about, "apps": list(dict.fromkeys(n["app"] for n in notes if n["app"]))[:6], "steps": steps}
+    doc = {**about, "apps": _apps(notes), "steps": steps}
 
     # 6. Captions and the finished video.
     step("captioning")
@@ -551,6 +553,46 @@ def take_shot(rec_id: str, step_id: str, t: float) -> str:
     return name
 
 
+KINDS = set("""a an the menu submenu button field option options box tab text entry helper drop down dropdown section dialog area
+input bar icon list link item cell label to in on of""".split())
+
+
+def _same_control(a: str, b: str) -> bool:
+    """"Song title field" and "Song title" are one thing. "Cell B3" and "cell B4" are not."""
+    p, q = (set(re.findall(r"\w+", s.lower())) for s in (a, b))
+    p, q = p - KINDS or p, q - KINDS or q
+    return bool(p) and p == q
+
+
+def _fold(notes: list[dict]) -> list[dict]:
+    """Put moments about one thing together. People linger, point and explain, so a tutorial shows a button many times.
+
+    Pressing one button twice, or typing two things into one field, stays apart: only what the model called
+    unimportant, and typing that continues, joins the note before it.
+    """
+    out: list[dict] = []
+    for n in notes:
+        text = n.get("new_text", "").strip()
+        if not n["useful"] and not n["control"].strip() and not text and n["said"]:
+            continue  # talk over an unchanged screen
+        last = out[-1] if out else None
+        if last and _same_control(last["control"], n["control"]) and n["m"].t - last["parts"][-1]["m"].end < 30:
+            old = last.get("new_text", "").strip()
+            if old and text:
+                join = _mentions(text.lower(), old) or _mentions(old.lower(), text)
+            elif text:
+                join = "open" not in last["title"].lower()  # clicked into a field, then typed
+            else:
+                join = not n["useful"] or not last["useful"]
+            if join:
+                best = n if len(text) > len(old) or (not old and n["useful"] and not last["useful"]) else last
+                out[-1] = {**best, "parts": [*last["parts"], n], "useful": last["useful"] or n["useful"],
+                           "said": last["said"] if n["said"] in last["said"] else f"{last['said']} {n['said']}".strip()}
+                continue
+        out.append({**n, "parts": [n]})
+    return [{**n, "n": i + 1} for i, n in enumerate(out)]
+
+
 def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
     """Tie the written steps back to real moments. Every note is used exactly once, whatever the model says."""
     by_n = {n["n"]: n for n in notes}
@@ -561,7 +603,8 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if not ids:
             continue
         group = [by_n[i] for i in ids]
-        if not all(_same_action(a["m"], b["m"]) or _from_menu(a, b) for a, b in zip(group, group[1:], strict=False)):
+        if not all(_same_action(_parts(a)[-1]["m"], b["m"]) or _from_menu(a, b)
+                   for a, b in zip(group, group[1:], strict=False)):
             continue  # two separate actions squeezed into one step: keep them apart, below
         used.update(ids)
         out.append((w, group))
@@ -569,7 +612,12 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if n["n"] not in used:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
-    return [_step(_with_text(w, group), group) for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+    return [_step(_with_text(w, group), [p for n in group for p in _parts(n)])
+            for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+
+
+def _parts(note: dict) -> list[dict]:
+    return note.get("parts") or [note]
 
 
 def _mentions(said: str, text: str) -> bool:
@@ -635,6 +683,12 @@ def _title(text: str, notes: list[dict]) -> str:
         return " ".join(words)
     names = set(re.findall(r"\w+", " ".join(f"{n['control']} {n['app']}" for n in notes)))
     return " ".join(w if i == 0 or not w.istitle() or w.strip(".,:") in names else w.lower() for i, w in enumerate(words))
+
+
+def _apps(notes: list[dict]) -> list[str]:
+    """The programs used, without the names the model came up with once or twice."""
+    count = collections.Counter(n["app"].strip() for n in notes if n["app"].strip())
+    return [a for a, k in count.most_common(6) if k >= max(2, 0.05 * len(notes))] or [a for a, _ in count.most_common(1)]
 
 
 def _step(w: dict, notes: list[dict]) -> dict:
