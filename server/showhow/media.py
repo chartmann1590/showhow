@@ -320,9 +320,10 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
 
 def find_moments(video: Path, duration: float, events: list[dict], limit: int, on_progress=lambda p: None) -> list[Moment]:
     moves: list = []
-    changes = screen_changes(video, duration, on_progress, moves)
+    share = 1 if events else 0.5  # without input tracking the video is read again to find the pointer
+    changes = screen_changes(video, duration, lambda p: on_progress(p * share), moves)
     if not events:
-        changes = _find_pointers(video, changes, moves)
+        changes = _find_pointers(video, duration, changes, moves, lambda p: on_progress(0.7 + p * 0.3))
     acts: list[Moment] = []
     alone: list[Moment] = []
     for e in sorted(events, key=lambda e: e["t"]):
@@ -419,7 +420,7 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
     return out
 
 
-def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Moment]:
+def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: list, on_progress) -> list[Moment]:
     """Work out what was clicked for changes seen without input tracking.
 
     A menu lights up while the pointer is still travelling, so a burst of change can begin well before the
@@ -435,7 +436,12 @@ def _find_pointers(video: Path, changes: list[Moment], moves: list) -> list[Mome
         return changes
     wanted = {max(0, i - k) for c in changes for i in c.extra["jumps"] for k in range(1, 6)}
     find = pointer.Finder(sprites)
-    spots = {i: find(frame) for i, frame in pointer.frames(video, FPS, list(wanted), size)}
+    spots = {}
+    on_progress(0)
+    for n, (i, frame) in enumerate(pointer.frames(video, FPS, list(wanted), size)):
+        spots[i] = find(frame)
+        if n % 50 == 0:
+            on_progress(min(1.0, i / FPS / duration))
 
     def near(a, b, by: float) -> bool:
         return bool(a and b) and b[0] is not None and abs(a[0] - b[0]) < by and abs(a[1] - b[1]) < by
