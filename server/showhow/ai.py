@@ -1,5 +1,6 @@
 """On-device AI: Ollama for vision and writing, whisper.cpp for narration."""
 import base64
+import difflib
 import itertools
 import json
 import time
@@ -25,7 +26,7 @@ RELEASE_EVERY = 10
 _asked = itertools.count(1)
 
 
-def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int) -> dict:
+def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int, tries: int = 4) -> dict:
     # Ollama's engine keeps a copy of every past prompt in system memory, over 200 MB for each picture, until a small
     # machine runs out and kills it. Letting the model go now and then frees that, for a few seconds of loading.
     release = next(_asked) % RELEASE_EVERY == 0
@@ -35,7 +36,7 @@ def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int
         body["think"] = False
     last, attempt, bad, began = "no reply", 0, 0, time.time()
     # A bad answer won't get better forever. A server that is away comes back, and hours of work may depend on it.
-    while bad < 4 and time.time() - began < config.ai_patience:
+    while bad < tries and time.time() - began < config.ai_patience:
         attempt += 1
         try:
             r = httpx.post(f"{config.ollama_url}/api/chat", json=body, timeout=httpx.Timeout(600, connect=10))
@@ -45,13 +46,15 @@ def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int
                 bad += 1
                 return json.loads(r.json()["message"]["content"])
             last = r.text[:300]
+            bad += "prediction aborted" in last  # the model went round in circles, the server is fine
         except (httpx.HTTPError, json.JSONDecodeError, KeyError) as exc:
             last = f"{type(exc).__name__}: {exc}"
         # Usually the GPU is briefly full because another service is using it.
         print(f"ai: attempt {attempt} on {model} failed: {last}", flush=True)
         body["options"]["temperature"] = 0.3
-        time.sleep(min(60, 5 * attempt))
-    if bad >= 4:
+        if bad < tries:
+            time.sleep(min(60, 5 * attempt))
+    if bad >= tries:
         raise BadAnswer(f"The AI model {model} kept giving answers that couldn't be used.")
     raise AIError(f"The AI server didn't answer properly ({last[:160]}).")
 
@@ -90,13 +93,15 @@ def transcribe(wav: Path) -> list[dict]:
     return out
 
 
-def _s(limit: int) -> dict:
-    return {"type": "string", "maxLength": limit}
+def _s(n: int, least: int = 0) -> dict:
+    return {"type": "string", "maxLength": n, **({"minLength": least} if least else {})}
 
 
+# Without a minimum length the small vision model sometimes answers with nothing at all.
 LOOK = {"type": "object", "required": ["app", "control", "what_changed", "new_text", "title", "instruction", "useful"],
         "properties": {
-    "app": _s(60), "control": _s(120), "what_changed": _s(300), "new_text": _s(300), "title": _s(80), "instruction": _s(320),
+    "app": _s(60), "control": _s(120), "what_changed": _s(300, 8), "new_text": _s(300),
+    "title": _s(80, 5), "instruction": _s(320, 15),
     "useful": {"type": "boolean"}}}
 
 LOOK_SYSTEM = """You watch a screen recording and document one action the user took, for a step-by-step guide.
@@ -131,6 +136,34 @@ def look(sheet: Path, hint: str, previous: str, narration: str) -> dict:
     return _chat(config.vision_model, [
         {"role": "system", "content": LOOK_SYSTEM},
         {"role": "user", "content": text, "images": [_image(sheet)]}], LOOK, 4096, 500)
+
+
+READ = {"type": "object", "required": ["text"], "properties": {"text": _s(500)}}
+
+
+def read(picture: Path) -> str | None:
+    try:
+        return _chat(config.vision_model, [{"role": "user", "images": [_image(picture)], "content":
+            "Copy all text visible in this picture, exactly as written. Answer as JSON."}], READ, 4096, 400, 1)["text"]
+    except BadAnswer:
+        return None
+
+
+def new_text(before: Path, after: Path) -> str:
+    """What was typed, found by reading the screen before and after. The model reads well but compares badly."""
+    now = read(after)
+    then = read(before) if now else None
+    if not now or then is None:
+        return ""
+    now, old = now.split(), then.split()
+    fresh = []
+    for word in now:
+        match = difflib.get_close_matches(word, old, 1, 0.75)
+        if match:
+            old.remove(match[0])  # still there, perhaps read slightly differently
+        else:
+            fresh.append(word)
+    return " ".join(fresh)
 
 
 OVERVIEW = {"type": "object", "required": ["title", "summary", "purpose", "prerequisites", "outcome"], "properties": {

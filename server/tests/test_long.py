@@ -185,3 +185,39 @@ def test_the_last_key_is_told_from_a_letter():
     assert media._last_key([(5, 9000), *letters, (32, 200)]) == pytest.approx(32 / 8 - 0.15)
     assert media._last_key([(0, 205), (6, 378)]) == pytest.approx(6 / 8 - 0.15)  # typed in a flash, then Enter
     assert media._last_key([]) is None
+
+
+def test_joined_typing_is_read_at_its_end():
+    first = moment(1, weight=0.004, extra={"keyboard": True, "during": 1.2})
+    more = moment(2, weight=0.004, extra={"keyboard": True, "during": None})
+    out = media._condense([first, more], 99)
+    assert len(out) == 1 and out[0].extra["during"] is None
+
+
+def test_different_fields_and_views_are_different_steps():
+    a, b = moment(1, extra={"typed": [0.3, 0.3, 0.2, 0.1]}), moment(2, extra={"typed": [0.3, 0.55, 0.2, 0.05], "keyboard": True})
+    assert not pipeline._same_action(a, b)
+    assert not pipeline._same_action(moment(1, weight=0.4, x=0.1, y=0.1), moment(2, x=0.1, y=0.1))
+    assert pipeline._same_action(moment(1, x=0.1, y=0.1), moment(2, x=0.1, y=0.1))
+
+
+def test_typed_text_is_found_by_reading_before_and_after(monkeypatch):
+    monkeypatch.setattr(ai, "read", lambda p: p)
+    assert ai.new_text("Rent 1450 Total", "Rent 1450 Total: Region North") == "Region North"
+    assert ai.new_text("Save Open", "Save Open") == ""
+    assert ai.new_text("Save", "") == ""
+    assert ai.new_text(None, "Save") == ""  # not readable before, so nothing is known to be new
+
+
+def test_a_model_going_in_circles_is_not_waited_for(monkeypatch):
+    asked = []
+
+    def post(url, json, timeout):
+        asked.append(1)
+        return httpx.Response(500, json={"error": "prediction aborted, token repeat limit reached"},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(ai.httpx, "post", post)
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    with pytest.raises(ai.BadAnswer):
+        ai._chat("m", [], {}, 1024, 10)
+    assert len(asked) == 4

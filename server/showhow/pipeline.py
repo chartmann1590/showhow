@@ -129,7 +129,7 @@ def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outli
 STRIP_H = 192
 
 
-def _strip(im: Image.Image, box: list[float], ring: tuple | None = None) -> Image.Image:
+def _strip(im: Image.Image, box: list[float], ring: tuple | None = None, outline: list | tuple = ()) -> Image.Image:
     """A wide, enlarged slice, so that small typed text is easy to read."""
     w, h = SHEET_W, STRIP_H
     scale = max(im.width * 0.34 / w, box[2] * im.width * 1.1 / w, (box[3] * im.height + 24) / h)
@@ -137,6 +137,10 @@ def _strip(im: Image.Image, box: list[float], ring: tuple | None = None) -> Imag
     x = min(max(0, (box[0] + box[2] / 2) * im.width - cw / 2), im.width - cw)
     y = min(max(0, (box[1] + box[3] / 2) * im.height - ch / 2), im.height - ch)
     part = im.crop((int(x), int(y), int(x + cw), int(y + ch)))
+    for o in outline:
+        ImageDraw.Draw(part).rectangle(
+            [o[0] * im.width - int(x) - 4, o[1] * im.height - int(y) - 4, (o[0] + o[2]) * im.width - int(x) + 4,
+             (o[1] + o[3]) * im.height - int(y) + 4], outline=(0, 110, 255), width=2)
     if ring:
         px, py, r = ring[0] * im.width - int(x), ring[1] * im.height - int(y), 14 * max(1, scale)
         ImageDraw.Draw(part).ellipse([px - r, py - r, px + r, py + r], outline=(255, 40, 20), width=2)
@@ -156,6 +160,21 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
     x, y = min(p[0] for p in parts), min(p[1] for p in parts)
     box = [x, y, max(p[0] + p[2] for p in parts) - x, max(p[1] + p[3] for p in parts) - y]
     return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
+
+
+def _look(sheet: Path, m: media.Moment, previous: str, said: str) -> dict:
+    seen = ai.look(sheet, _hint(m), previous, said)
+    if m.extra.get("strip") and not seen.get("new_text", "").strip():
+        parts = [sheet.with_name("strip-before.jpg"), sheet.with_name("strip-after.jpg")]
+        with Image.open(sheet) as im:
+            for i, part in enumerate(parts):
+                top = i * (STRIP_H + 24) + 24
+                im.crop((0, top, im.width, top + STRIP_H)).save(part, quality=92)
+        typed = ai.new_text(*parts)
+        if 2 <= len(typed) <= 120:
+            seen = {**seen, "new_text": typed, "what_changed": f"The text {typed} appeared.", "useful": True,
+                    "title": f"Type {typed}"[:80], "instruction": f"Type **{typed}**."}
+    return seen
 
 
 def _by_keyboard(m: media.Moment) -> bool:
@@ -205,8 +224,13 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path, during: Path |
     return dst
 
 
+def _overlap(p: list[float], q: list[float]) -> bool:
+    return all(p[i] < q[i] + q[i + 2] and q[i] < p[i] + p[i + 2] for i in (0, 1))
+
+
 def _typing_sheet(b: Image.Image, a: Image.Image, area: list[float], m: media.Moment, dst: Path) -> Path:
     """The same slice of the screen before and after typing, one above the other, so new text stands out."""
+    fresh = [p for p in _changed(b, a) if p[2] * p[3] < 0.03 and p[1] < 0.9 and _overlap(p, area)][:3]
     rows = [("BEFORE (close-up)", (190, 20, 0), b), ("AFTER (close-up)", (0, 90, 160), a)]
     full_h = min(round(SHEET_W * a.height / a.width), 640)
     sheet = Image.new("RGB", (SHEET_W, len(rows) * (STRIP_H + 24) + 24 + full_h), "white")
@@ -214,7 +238,8 @@ def _typing_sheet(b: Image.Image, a: Image.Image, area: list[float], m: media.Mo
     for i, (label, colour, im) in enumerate(rows):
         y = i * (STRIP_H + 24)
         d.text((6, y + 1), label, colour, font)
-        sheet.paste(_strip(im, area, (m.x, m.y) if im is b and "fill" in m.extra else None), (0, y + 24))
+        ring = (m.x, m.y) if im is b and "fill" in m.extra else None
+        sheet.paste(_strip(im, area, ring, fresh if im is a else ()), (0, y + 24))
     y = len(rows) * (STRIP_H + 24)
     d.text((6, y + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(a.resize((round(full_h * a.width / a.height), full_h), Image.LANCZOS), (0, y + 24))
@@ -235,7 +260,7 @@ def _hint(m: media.Moment) -> str:
     if m.extra.get("strip"):
         did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
                "the user used the keyboard, so do not say they clicked.")
-        return (did + " The close-ups show the same place before and after. Compare them letter by letter. Text that "
+        return (did + " The close-ups show the same place before and after. What is new is outlined in blue. Text that "
                 "is not in the BEFORE close-up was typed: copy it exactly into new_text, and say in the title and instruction "
                 "what to type and where. Text that was there before is not new. If no text is new, say what the key press did.")
     if m.kind == "typing":
@@ -354,12 +379,14 @@ def process(job: dict) -> None:
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
                 seen = memory.ask(f"look {m.t:.3f} {m.end:.3f} {m.kind}",
-                                  lambda sheet=sheet, m=m, said=said, last=previous: ai.look(sheet, _hint(m), last, said))
+                                  lambda sheet=sheet, m=m, said=said, last=previous: _look(sheet, m, last, said))
             except ai.BadAnswer:
                 missed += 1
                 if missed > max(3, len(moments) // 10):
                     raise
                 continue  # one unreadable moment must not cost the whole guide
+            if not (seen["title"].strip() and seen["instruction"].strip()):
+                continue  # nothing to say about it, and an empty note tempts the writer to invent one
             if len(moments) > 1 and _ignorable(m, seen["useful"], said, seen.get("new_text", "")):
                 continue
             notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
@@ -498,6 +525,11 @@ def _with_text(w: dict, notes: list[dict]) -> dict:
 
 def _same_action(a: media.Moment, b: media.Moment) -> bool:
     """Clicking a field then typing, or opening a list then choosing from it, is one step. Clicks far apart are not."""
+    p, q = a.extra.get("typed"), b.extra.get("typed")
+    if p and q and (q[1] > p[1] + p[3] + 0.05 or p[1] > q[1] + q[3] + 0.05):
+        return False  # two different fields
+    if a.weight > 0.3 and not b.extra.get("keyboard"):
+        return False  # a new page or view is where a step ends
     typed = b.kind in ("typing", "shortcut") or b.extra.get("keyboard") or (b.kind == "change" and b.end - b.t > 1.2)
     return typed or b.t - a.end < 2.0
 

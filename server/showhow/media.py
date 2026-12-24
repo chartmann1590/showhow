@@ -392,7 +392,7 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
             out.extra["typed"] = around(p, q)
         else:
             out.extra["typed"] = p or q
-        out.extra["during"] = b.extra.get("during") or a.extra.get("during")
+        out.extra["during"] = b.extra.get("during")  # only how the last part ended matters
         if keyed(b) and a.kind == "change" and not keyed(a):
             out.end = max(b.end, a.t + 1.3)  # a click, then typing: the finished text is what matters
         return out
@@ -430,7 +430,6 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
         if clicked and follows and m.weight < 0.05 and m.t - last.end < 3 and beside(last, m) and "fill" not in last.extra:
             whole = join(last, m)
             whole.extra["fill"] = True
-            whole.extra["during"] = m.extra.get("during")
             out[-1] = whole
         elif m.x is not None and not keyed(m) and m.kind == "change" and m.weight < 0.08 and m.extra.get("during") \
                 and m.extra["during"] - m.t > 0.5 and m.end - m.t > 1:

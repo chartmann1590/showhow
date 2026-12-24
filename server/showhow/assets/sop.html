@@ -71,8 +71,10 @@ strong { font-weight: 600 }
 <section class="intro">
   {% if doc.purpose %}<h2>Purpose</h2><p>{{ doc.purpose|rich }}</p>{% endif %}
   {% if doc.prerequisites %}<h2>Before you start</h2><ul class="ready">{% for p in doc.prerequisites %}<li>{{ p|rich }}</li>{% endfor %}</ul>{% endif %}
-  <h2>Steps at a glance</h2>
-  <ol class="toc">{% for s in steps %}{% if s.section %}<li class="part">{{ s.section }}</li>{% endif %}<li><a href="#s{{ loop.index }}"><b>{{ loop.index }}</b>{{ s.title }}</a></li>{% endfor %}</ol>
+  <h2>{% if steps|length > 80 %}Contents{% else %}Steps at a glance{% endif %}</h2>
+  {% set parts = steps|selectattr("section")|list %}
+  {% if steps|length > 80 and parts|length > 3 %}<ol class="toc">{% for s in steps if s.section %}<li><a href="#s{{ steps.index(s) + 1 }}"><b>{{ steps.index(s) + 1 }}</b>{{ s.section }}</a></li>{% endfor %}</ol>
+  {% else %}<ol class="toc">{% for s in steps %}{% if s.section %}<li class="part">{{ s.section }}</li>{% endif %}<li><a href="#s{{ loop.index }}"><b>{{ loop.index }}</b>{{ s.title }}</a></li>{% endfor %}</ol>{% endif %}
 </section>
 <main class="steps">
 {% for s in steps %}
