@@ -200,7 +200,7 @@ def _how(m: media.Moment) -> str:
 
 def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
-    if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.02:
+    if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.008:
         # Some key was pressed and little happened: anything written about it would be a guess.
         return m.kind == "change" and not said
     return m.kind == "change" and not useful and not said and m.weight < 0.003

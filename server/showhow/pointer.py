@@ -173,7 +173,8 @@ class Finder:
         self.sprites, self.last, self.spot = sprites, None, None
 
     def __call__(self, frame: np.ndarray) -> tuple[float, float] | None:
-        if self.last is not None and np.count_nonzero(np.abs(frame.astype(np.int16) - self.last) > 20) < 25:
+        moved = None if self.last is None else np.abs(frame.astype(np.int16) - self.last) > 20
+        if moved is not None and np.count_nonzero(moved) < 25:
             return self.spot  # nothing moved, not even the pointer
         spot = None
         if self.spot:
@@ -185,7 +186,16 @@ class Finder:
                 near = locate(part, self.sprites)
                 if near:
                     spot = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
-        self.spot = spot or locate(frame, self.sprites)
+        if not spot and moved is not None:
+            # It isn't where it was, so it is hidden or somewhere the picture changed. People type for minutes with it hidden.
+            rows, cols = np.flatnonzero(moved.any(1)), np.flatnonzero(moved.any(0))
+            x0, y0 = max(0, int(cols[0]) - SIZE * 2), max(0, int(rows[0]) - SIZE * 2)
+            part = frame[y0:int(rows[-1]) + SIZE * 2, x0:int(cols[-1]) + SIZE * 2]
+            near = locate(part, self.sprites)
+            if near:
+                h, w = frame.shape
+                spot = (x0 + near[0] * part.shape[1]) / w, (y0 + near[1] * part.shape[0]) / h
+        self.spot = spot or (locate(frame, self.sprites) if moved is None else None)
         self.last = frame
         return self.spot
 

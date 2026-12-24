@@ -246,7 +246,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
     found: list[Moment] = []
     start, quiet, i = None, 0, 0
     jumps: list[tuple[int, int]] = []
-    busy = np.zeros((H // 9, W // 16), np.int32)
+    busy, touched = np.zeros((H // 9, W // 16), np.int32), np.zeros((H // 9, W // 16), bool)
     pos, moved, at_start = None, -9.0, None
     try:
         while len(raw := p.stdout.read(W * H)) == W * H:
@@ -287,13 +287,16 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
             if total > CHANGED and start is None:
                 start, at_start = t, (pos, moved)
                 jumps = []
-                busy[:] = 0
+                busy[:], touched[:] = 0, False
             elif total <= CHANGED:
                 start = None
             if start is not None:
                 jumps.append((i - 1, n))
                 if 1 <= n < 2500 and not travelling:
-                    busy += now.reshape(H // 9, 9, W // 16, 16).any((1, 3))
+                    cells = now.reshape(H // 9, 9, W // 16, 16).any((1, 3))
+                    touched |= cells
+                    # Each new letter lands beside the last one, so a cell counts what happens next to it too.
+                    busy += np.any([np.roll(cells, k, 1) for k in range(-2, 3)], axis=0)
             # A blinking caret can keep the screen from settling, but setting off with the pointer ends an action.
             if start is not None and (quiet >= 4 or t - start > 12 or (travelling and t - start >= 0.75)):
                 ys, xs = np.where(mask)
@@ -302,7 +305,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 m = Moment(start, t, "change", weight=total,
                            box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
                 m.extra["jumps"] = _peaks(jumps)
-                m.extra["typed"] = _typed(busy)
+                m.extra["typed"] = _typed(np.where(touched, busy, 0)) if m.weight < 0.06 else None  # more than letters
                 if at_start[0] and start - at_start[1] < 2.0:
                     m.x, m.y = at_start[0]
                 found.append(m)
