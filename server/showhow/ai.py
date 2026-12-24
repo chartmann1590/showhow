@@ -94,8 +94,9 @@ def _s(limit: int) -> dict:
     return {"type": "string", "maxLength": limit}
 
 
-LOOK = {"type": "object", "required": ["app", "control", "what_changed", "title", "instruction", "useful"], "properties": {
-    "app": _s(60), "control": _s(120), "what_changed": _s(300), "title": _s(80), "instruction": _s(320),
+LOOK = {"type": "object", "required": ["app", "control", "what_changed", "new_text", "title", "instruction", "useful"],
+        "properties": {
+    "app": _s(60), "control": _s(120), "what_changed": _s(300), "new_text": _s(300), "title": _s(80), "instruction": _s(320),
     "useful": {"type": "boolean"}}}
 
 LOOK_SYSTEM = """You watch a screen recording and document one action the user took, for a step-by-step guide.
@@ -106,6 +107,8 @@ You get one picture with three panels: a close-up just before the action, a clos
   When nothing is right under the red circle, it is the control on that row that changed, such as a box now ticked.
 - what_changed: what is visibly different afterwards, comparing the close-ups. Read real text from the screen.
   Say "opened the ... menu" when a menu or list of choices opened. A dialog that is gone was closed.
+- new_text: only when the user typed: the exact text that is there after the action and was not there before.
+  Otherwise an empty string.
 - title: a short instruction of 3 to 8 words that starts with a verb, for example "Open the Insert tab".
 - instruction: one or two sentences telling the reader exactly what to do and what they will see. Quote the label.
 - useful: false only if nothing meaningful happened (loading, stray pointer movement, a notification).

@@ -212,6 +212,8 @@ def locate(frame: np.ndarray, sprites: list[Sprite]) -> tuple[float, float] | No
         t = s.pixels * s.mask.astype(np.float32)
         area = float(s.mask.sum())
         if shape not in s.spectra:
+            while len(s.spectra) >= 3:  # megabytes each, and searched areas come in hundreds of sizes
+                del s.spectra[next(iter(s.spectra))]
             s.spectra[shape] = (np.conj(np.fft.rfft2(s.mask.astype(np.float32), shape)), np.conj(np.fft.rfft2(t, shape)))
         fm, ft = s.spectra[shape]
         # Mean squared difference under the mask at every position, through the frequency domain.

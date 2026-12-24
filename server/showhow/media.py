@@ -305,6 +305,7 @@ def screen_changes(video: Path, duration: float, on_progress, moves: list | None
                 m = Moment(start, t, "change", weight=total,
                            box=[x0 / W, y0 / H, (x1 - x0 + 1) / W, (y1 - y0 + 1) / H])
                 m.extra["jumps"] = _peaks(jumps)
+                m.extra["during"] = m.extra["jumps"][-1] / FPS - 0.15  # just before the last change, such as pressing Enter
                 m.extra["typed"] = _typed(np.where(touched, busy, 0)) if m.weight < 0.06 else None  # more than letters
                 if at_start[0] and start - at_start[1] < 2.0:
                     m.x, m.y = at_start[0]
@@ -376,6 +377,7 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
             out.extra["typed"] = around(p, q)
         else:
             out.extra["typed"] = p or q
+        out.extra["during"] = b.extra.get("during") or a.extra.get("during")
         if keyed(b) and a.kind == "change" and not keyed(a):
             out.end = max(b.end, a.t + 1.3)  # a click, then typing: the finished text is what matters
         return out
@@ -390,6 +392,10 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
         return bool(p) and all(p[i] - gap < q[i] + q[i + 2] and q[i] < p[i] + p[i + 2] + gap
                                for i, gap in ((0, 0.2), (1, 0.07)))
 
+    def beside(a: Moment, b: Moment) -> bool:
+        box = b.extra.get("typed") or b.box
+        return not box or all(box[i] - 0.12 < at < box[i] + box[i + 2] + 0.12 for i, at in ((0, a.x), (1, a.y)))
+
     # One stretch of typing is one action, however often the typist paused.
     out: list[Moment] = []
     for m in acts:
@@ -397,6 +403,20 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
         if last and keyed(m) and keyed(last) and same_field(last, m) and m.weight < 0.05 and m.t - last.end < 2.5 \
                 and m.end - last.t < 40:
             out[-1] = join(last, m)
+        else:
+            out.append(m)
+
+    # Clicking into a field and filling it in is one action too, and the text only stands out against the empty field.
+    pairs, out = out, []
+    for m in pairs:
+        last = out[-1] if out else None
+        clicked = last and last.x is not None and not keyed(last) and last.kind != "shortcut" and last.weight < 0.03
+        follows = keyed(m) or m.kind == "change" and m.x is None and m.weight < 0.01
+        if clicked and follows and m.weight < 0.05 and m.t - last.end < 3 and beside(last, m) and "fill" not in last.extra:
+            whole = join(last, m)
+            whole.extra["fill"] = True
+            whole.extra["during"] = m.extra.get("during")
+            out[-1] = whole
         else:
             out.append(m)
 
@@ -474,7 +494,7 @@ def _find_pointers(video: Path, duration: float, changes: list[Moment], moves: l
             t = i / FPS
             end = c.end if k == len(parts) - 1 else max(t, parts[k + 1][0] / FPS - 0.3)
             m = Moment(t if spot or k else c.t, max(end, t), "change", weight=c.weight, box=c.box,
-                       extra={"typed": c.extra.get("typed") if k == len(parts) - 1 else None})
+                       extra={v: c.extra.get(v) if k == len(parts) - 1 else None for v in ("typed", "during")})
             if spot:
                 m.x, m.y = spot
                 # A menu closes the instant it is clicked. Go back as far as the pointer was already resting there.

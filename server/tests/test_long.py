@@ -5,7 +5,7 @@ import httpx
 import numpy as np
 import pytest
 
-from showhow import ai, db, media, pipeline
+from showhow import ai, db, media, pipeline, pointer
 from showhow.config import config
 
 
@@ -91,7 +91,7 @@ def test_many_moments_are_joined_not_dropped():
     assert len(out) == 300 and out[0].t == 0 and out[-1].end == acts[-1].end
     typed = [moment(i * 2.0, x=0.5, y=0.5, weight=0.002, extra={"keyboard": i > 0}) for i in range(6)]
     one = media._condense(typed, 300)
-    assert len(one) == 2 and one[1].t == 2 and one[1].end == typed[-1].end
+    assert len(one) == 1 and one[0].t == 0 and one[0].end == typed[-1].end  # clicking a field and all the typing in it
 
 
 def test_long_guides_get_sections(monkeypatch):
@@ -155,3 +155,25 @@ def test_the_model_is_released_before_its_memory_piles_up(monkeypatch):
     for _ in range(20):
         ai._chat("m", [], {}, 1024, 10)
     assert sent.count(0) == 2 and len(sent) == 20
+
+
+def test_searching_areas_of_many_sizes_keeps_memory_flat():
+    rng = np.random.default_rng(1)
+    sprite = pointer.Sprite(rng.integers(0, 255, (12, 9)).astype(np.float32), np.ones((12, 9), bool))
+    for n in range(120, 400, 20):
+        frame = np.full((n, n), 128, np.uint8)
+        frame[40:52, 60:69] = sprite.pixels
+        x, y = pointer.locate(frame, [sprite])
+        assert (round(x * n - sprite.tip[0]), round(y * n - sprite.tip[1])) == (60, 40)
+    assert len(sprite.spectra) <= 3
+
+
+def test_clicking_a_field_and_filling_it_in_is_one_moment():
+    click = moment(1, x=0.5, y=0.5, weight=0.005)
+    typing = moment(2, x=0.5, y=0.5, weight=0.004, box=[0.45, 0.48, 0.1, 0.04], extra={"keyboard": True, "during": 2.2})
+    far = moment(2, x=0.5, y=0.5, weight=0.004, box=[0.0, 0.0, 0.1, 0.04], extra={"keyboard": True})
+    one = media._condense([click, typing], 99)
+    assert len(one) == 1 and one[0].extra["fill"] and one[0].extra["during"] == 2.2
+    assert pipeline._how(one[0]) == "clicked, then typed"
+    assert len(media._condense([click, far], 99)) == 2
+    assert not pipeline._ignorable(one[0], False, "", "1450")

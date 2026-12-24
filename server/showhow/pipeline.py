@@ -126,7 +126,44 @@ def _closeup(im: Image.Image, box: list[float], ring: tuple | None = None, outli
     return part.resize((w, h), Image.LANCZOS) if part.size != (w, h) else part
 
 
-def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
+STRIP_H = 192
+
+
+def _strip(im: Image.Image, box: list[float], ring: tuple | None = None) -> Image.Image:
+    """A wide, enlarged slice, so that small typed text is easy to read."""
+    w, h = SHEET_W, STRIP_H
+    scale = max(im.width * 0.34 / w, box[2] * im.width * 1.1 / w, (box[3] * im.height + 24) / h)
+    cw, ch = min(im.width, w * scale), min(im.height, h * scale)
+    x = min(max(0, (box[0] + box[2] / 2) * im.width - cw / 2), im.width - cw)
+    y = min(max(0, (box[1] + box[3] / 2) * im.height - ch / 2), im.height - ch)
+    part = im.crop((int(x), int(y), int(x + cw), int(y + ch)))
+    if ring:
+        px, py, r = ring[0] * im.width - int(x), ring[1] * im.height - int(y), 14 * max(1, scale)
+        ImageDraw.Draw(part).ellipse([px - r, py - r, px + r, py + r], outline=(255, 40, 20), width=2)
+    k = min(w / part.width, h / part.height)
+    return part.resize((round(part.width * k), round(part.height * k)), Image.LANCZOS)
+
+
+def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None:
+    """The part of the screen to enlarge when the keyboard was used, or None when more than some text changed."""
+    if not _by_keyboard(m) or m.weight > 0.06:
+        return None
+    parts = [p for p in parts if p[1] + p[3] < 0.95 or p[1] < 0.8]  # not the status bar
+    if m.extra.get("typed"):
+        parts = [m.extra["typed"], *(p for p in parts if abs(p[1] - m.extra["typed"][1]) < 0.12)]
+    if not parts:
+        return None
+    x, y = min(p[0] for p in parts), min(p[1] for p in parts)
+    box = [x, y, max(p[0] + p[2] for p in parts) - x, max(p[1] + p[3] for p in parts) - y]
+    return box if box[2] < 0.7 and box[3] < 0.3 else parts[0] if parts[0][3] < 0.3 else None
+
+
+def _by_keyboard(m: media.Moment) -> bool:
+    return m.kind == "typing" or "fill" in m.extra or \
+        m.kind == "change" and bool(m.extra.get("keyboard") or m.extra.get("typed") and m.x is None)
+
+
+def _sheet(before: Path, after: Path, m: media.Moment, dst: Path, during: Path | None = None) -> Path:
     """One picture with everything the vision model needs.
 
     It rescales whatever it is given to about a megapixel, so two full screens cost twice the time and
@@ -147,13 +184,40 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path) -> Path:
     # One small change right beside the pointer says more than what happens to be under it.
     m.extra["beside"] = bool(click and parts and parts[0][2] * parts[0][3] < 0.02 and sum(p[2] * p[3] for p in parts) < 0.03
                              and parts[0][1] - 0.02 < m.y < parts[0][1] + parts[0][3] + 0.02)
+    area = _typed_area(m, parts)
+    m.extra["strip"] = bool(area)
+    if area:
+        if during:
+            # Enter or Tab puts the text away and moves on to the next field, which then looks like the one that was used.
+            typed = Image.open(during).convert("RGB")
+            if sum(p[2] * p[3] for p in _changed(typed, a)) > 0.002:
+                a = typed
+                area = _typed_area(m, [p for p in _changed(b, a) if p[2] * p[3] < 0.6][:3]) or area
+        return _typing_sheet(b, a, area, m, dst)
     top = PANEL_H + 24
     d.text((6, 1), "BEFORE (close-up)", (190, 20, 0), font)
     d.text((SHEET_W // 2 + 10, 1), "AFTER (close-up)", (0, 90, 160), font)
-    d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(_closeup(b, spot, (m.x, m.y) if click else None), (0, 24))
     sheet.paste(_closeup(a, changed, outline=parts), (SHEET_W // 2 + 4, 24))
+    d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(full, (0, top + 24))
+    sheet.save(dst, quality=92)
+    return dst
+
+
+def _typing_sheet(b: Image.Image, a: Image.Image, area: list[float], m: media.Moment, dst: Path) -> Path:
+    """The same slice of the screen before and after typing, one above the other, so new text stands out."""
+    rows = [("BEFORE (close-up)", (190, 20, 0), b), ("AFTER (close-up)", (0, 90, 160), a)]
+    full_h = min(round(SHEET_W * a.height / a.width), 640)
+    sheet = Image.new("RGB", (SHEET_W, len(rows) * (STRIP_H + 24) + 24 + full_h), "white")
+    d, font = ImageDraw.Draw(sheet), ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 17)
+    for i, (label, colour, im) in enumerate(rows):
+        y = i * (STRIP_H + 24)
+        d.text((6, y + 1), label, colour, font)
+        sheet.paste(_strip(im, area, (m.x, m.y) if im is b and "fill" in m.extra else None), (0, y + 24))
+    y = len(rows) * (STRIP_H + 24)
+    d.text((6, y + 1), "AFTER (whole screen)", (0, 90, 160), font)
+    sheet.paste(a.resize((round(full_h * a.width / a.height), full_h), Image.LANCZOS), (0, y + 24))
     sheet.save(dst, quality=92)
     return dst
 
@@ -168,6 +232,12 @@ def _hint(m: media.Moment) -> str:
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
         return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _beside(m)
+    if m.extra.get("strip"):
+        did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
+               "the user used the keyboard, so do not say they clicked.")
+        return (did + " The close-ups show the same place before and after. Compare them letter by letter. Text that "
+                "is not in the BEFORE close-up was typed: copy it exactly into new_text, and say in the title and instruction "
+                "what to type and where. Text that was there before is not new. If no text is new, say what the key press did.")
     if m.kind == "typing":
         return "the user typed on the keyboard. Copy the new text in the blue outline letter by letter."
     if m.kind == "shortcut":
@@ -194,12 +264,14 @@ def _hint(m: media.Moment) -> str:
 def _how(m: media.Moment) -> str:
     return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
             "typing": "typed text", "shortcut": f"pressed {m.keys}",
-            "change": "keyboard" if m.extra.get("keyboard") else
+            "change": "clicked, then typed" if "fill" in m.extra else "keyboard" if m.extra.get("keyboard") else
             "probably a click" if m.x is not None else "input unknown"}[m.kind]
 
 
-def _ignorable(m: media.Moment, useful: bool, said: str) -> bool:
+def _ignorable(m: media.Moment, useful: bool, said: str, typed: str = "") -> bool:
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
+    if _by_keyboard(m) and typed.strip():
+        return False
     if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.008:
         # Some key was pressed and little happened: anything written about it would be a guess.
         return m.kind == "change" and not said
@@ -270,7 +342,12 @@ def process(job: dict) -> None:
                           + info["duration"] * 0.15 + 40)
             before = media.frame(video, m.before, tmpdir / "before.jpg")
             after = media.frame(video, m.after, tmpdir / "after.jpg")
-            sheet = _sheet(before, after, m, tmpdir / "sheet.jpg")
+            during = m.extra.get("during")
+            if during and _by_keyboard(m) and m.before < during < m.after:
+                during = media.frame(video, during, tmpdir / "during.jpg")
+            else:
+                during = None
+            sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
@@ -281,7 +358,7 @@ def process(job: dict) -> None:
                 if missed > max(3, len(moments) // 10):
                     raise
                 continue  # one unreadable moment must not cost the whole guide
-            if len(moments) > 1 and _ignorable(m, seen["useful"], said):
+            if len(moments) > 1 and _ignorable(m, seen["useful"], said, seen.get("new_text", "")):
                 continue
             notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
             previous = seen["title"]
