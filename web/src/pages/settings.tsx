@@ -20,7 +20,7 @@ export function Settings() {
       <h1>Settings</h1>
       <div className="settings-cols">
         <nav aria-label="Settings sections">{tabs.map((t) => <button key={t} type="button" aria-current={t === tab ? 'page' : undefined} onClick={() => { setTab(t); history.replaceState(null, '', `#${t.toLowerCase()}`) }}>{t}</button>)}</nav>
-        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, Email: <EmailSetup />, Storage: <Storage />, System: <System /> }[tab]}</section>
+        <section>{{ You: <You />, Notifications: <Notifications />, Devices: <Devices />, People: <People />, 'Sign-in': <SignIn />, Email: <EmailSetup />, Storage: <Storage />, System: <><System /><Problems /></> }[tab]}</section>
       </div>
     </div>
   )
@@ -309,6 +309,31 @@ function SignIn() {
 }
 
 type Health = { ollama: boolean; vision: boolean; text: boolean; whisper: boolean | null; vision_model: string; text_model: string; disk_free: number; disk_total: number; queue: number }
+type Problem = { id: number; app: 'desktop' | 'web' | 'server'; version: string; system: string; message: string; detail: string; count: number; last: number }
+const PLACES = { desktop: 'Desktop app', web: 'Website', server: 'Server' }
+
+function issueLink(p: Problem) {
+  const body = `**Where:** ${PLACES[p.app]} ${p.version}\n**System:** ${p.system || 'Not known'}\n**Seen:** ${p.count} time${p.count === 1 ? '' : 's'}\n\n**What were you doing?**\n\n\n**Technical details**\n\`\`\`\n${p.detail.slice(0, 3500)}\n\`\`\``
+  return `https://github.com/chartmann1590/showhow/issues/new?title=${encodeURIComponent(p.message)}&body=${encodeURIComponent(body)}`
+}
+
+function Problems() {
+  const toast = useToast()
+  const [list, setList] = useState<Problem[] | null>(null)
+  useEffect(() => { api<Problem[]>('/admin/problems').then(setList).catch((e) => toast(e.message, true)) }, [toast])
+  if (!list) return null
+  return (
+    <div className="card stack">
+      <div className="row between"><h2>Problems</h2>{list.length > 0 && <button type="button" className="btn small" onClick={() => api('/admin/problems', { method: 'DELETE' }).then(() => setList([])).catch((e) => toast(e.message, true))}>Clear list</button>}</div>
+      <p className="muted">{list.length ? 'Errors from the desktop app, the website and this server. They stay here unless you report one. GitHub issues are public, so read it over before you submit it.' : 'No errors. If the desktop app, the website or this server runs into one, it shows up here and admins are told.'}</p>
+      {list.length > 0 && <ul className="rows">{list.map((p) => (
+        <li key={p.id} className="problem"><i className="led bad" /><span><b>{p.message}</b><small>{PLACES[p.app]} {p.version}, {p.count > 1 ? `${p.count} times, last ` : ''}{ago(p.last)}</small>
+          {p.detail && <details><summary>Details</summary><pre>{p.detail}</pre></details>}</span>
+          <a className="btn small" href={issueLink(p)} target="_blank" rel="noreferrer">Report on GitHub</a></li>))}</ul>}
+    </div>
+  )
+}
+
 function System() {
   const [h, setH] = useState<Health | null>(null)
   const toast = useToast()

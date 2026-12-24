@@ -2,6 +2,7 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_call: # every release runs all of this first
 permissions: { contents: read }
 jobs:
   server:
@@ -28,6 +29,25 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: desktop/package-lock.json }
       - run: cd desktop && npm ci && npm test
+  # Records the screen in the real app, breaks it on purpose, and checks that nothing is lost.
+  desktop-app:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: desktop/package-lock.json }
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run test:app
+        working-directory: desktop
+        env: { SHOWHOW_TEST: "${{ runner.temp }}/showhow" }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: "desktop-app-${{ matrix.os }}", path: "${{ runner.temp }}/showhow/*.png", if-no-files-found: ignore }
   docker:
     runs-on: ubuntu-latest
     steps:

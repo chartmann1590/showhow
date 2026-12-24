@@ -50,6 +50,10 @@ Large PDFs are made in the background and the browser asks until they are ready,
 
 `storage.py` runs beside the pipeline. It frees space, sends alerts and copies guides through `drive.py`. The table `backups` holds the ID, checksum and size of each file in Google Drive, and `away=1` marks videos that are only there. Those are played by passing the browser's range requests on to Google, and brought back when editing needs them. See [Storage and backups](storage.md).
 
+## Errors
+
+The desktop app and the website send unexpected errors to `POST /api/problems`, and the server adds its own. `problems.py` removes names, addresses and keys, groups repeats, and tells admins. They are listed under **Settings → System**, where an admin can turn one into a GitHub issue. Nothing is sent to GitHub or the developers automatically.
+
 ## Security
 
 - Passwords are hashed with Argon2id. Session tokens are random and stored only as hashes, in `HttpOnly`, `SameSite=Lax`, `Secure` cookies.

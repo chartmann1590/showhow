@@ -36,9 +36,10 @@ app.on('rec-start', async ({ mic, area }) => {
     let queue = Promise.resolve()
     rec.ondataavailable = (e) => { queue = queue.then(async () => { if (e.data.size) app.chunk(new Uint8Array(await e.data.arrayBuffer())) }) }
     rec.onstart = () => app.started()
-    rec.onerror = () => app.failed('The screen could not be captured.')
+    rec.onerror = (e) => app.failed(`The screen could not be captured${e.error ? ` (${e.error.name})` : ''}.`)
     rec.onstop = () => queue.then(() => { streams.forEach((s) => s.getTracks().forEach((t) => t.stop())); app.stopped() })
     rec.start(1000)
+    setInterval(() => app.alive(), 2000)
   } catch (e) {
     app.failed(e.name === 'NotAllowedError' ? 'Showhow needs permission to record the screen. Check your privacy settings.' : `The recording could not start. ${e.message}`)
   }

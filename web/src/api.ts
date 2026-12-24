@@ -21,7 +21,7 @@ export type Recording = Summary & {
 export type Notice = { id: number; recording_id: string | null; kind: string; title: string; body: string; read: number; created: number }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public detail?: unknown) { super(message) }
+  constructor(message: string, public status: number, public detail?: unknown) { super(message); this.name = 'ApiError' }
 }
 
 export async function api<T>(path: string, options: { method?: string; json?: unknown; body?: Blob; signal?: AbortSignal } = {}): Promise<T> {

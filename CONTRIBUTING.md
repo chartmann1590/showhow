@@ -20,10 +20,12 @@ cd desktop && npm ci && npm start
 ```bash
 ruff check server && (cd server && pytest)
 (cd web && npm run build)
-(cd desktop && npm test)
+(cd desktop && npm test && npm run test:app)   # test:app records your screen for a few seconds
 ```
 
 Server tests run the real pipeline on a generated clip. Only the AI models are replaced, so no GPU is needed.
+
+GitHub runs all of this for every pull request and again before every release, with the desktop app on real Windows and Mac machines.
 
 `desktop/test/driver.js` drives the packaged app on a virtual Linux desktop with real mouse and keyboard input. Set `SHOWHOW_TEST` to a folder for screenshots, plus `SHOWHOW_SERVER`, `SHOWHOW_EMAIL` and `SHOWHOW_PASS`. It needs `xdotool`, ImageMagick and a compositor such as `picom`.
 
