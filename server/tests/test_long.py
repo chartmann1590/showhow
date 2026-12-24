@@ -1,6 +1,7 @@
 """Long recordings: nothing may time out, get lost or be cut off."""
 import wave
 
+import httpx
 import numpy as np
 import pytest
 
@@ -142,3 +143,15 @@ def test_a_key_that_did_almost_nothing_is_left_out():
     assert pipeline._ignorable(m, True, "") and not pipeline._ignorable(m, True, "I press Tab")
     m.extra["typed"] = [0.1, 0.1, 0.1, 0.1]
     assert not pipeline._ignorable(m, True, "") and "typed" in pipeline._hint(m)
+
+
+def test_the_model_is_released_before_its_memory_piles_up(monkeypatch):
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append(json["keep_alive"])
+        return httpx.Response(200, json={"message": {"content": "{}"}}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(ai.httpx, "post", post)
+    for _ in range(20):
+        ai._chat("m", [], {}, 1024, 10)
+    assert sent.count(0) == 2 and len(sent) == 20

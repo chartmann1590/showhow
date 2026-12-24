@@ -1,5 +1,6 @@
 """On-device AI: Ollama for vision and writing, whisper.cpp for narration."""
 import base64
+import itertools
 import json
 import time
 from pathlib import Path
@@ -20,8 +21,15 @@ class BadAnswer(AIError):
     """The model is up, but can't answer this one."""
 
 
+RELEASE_EVERY = 10
+_asked = itertools.count(1)
+
+
 def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int) -> dict:
-    body = {"model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": KEEP_ALIVE,
+    # Ollama's engine keeps a copy of every past prompt in system memory, over 200 MB for each picture, until a small
+    # machine runs out and kills it. Letting the model go now and then frees that, for a few seconds of loading.
+    release = next(_asked) % RELEASE_EVERY == 0
+    body = {"model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": 0 if release else KEEP_ALIVE,
             "options": {"temperature": 0.1, "num_ctx": ctx, "num_predict": predict}}
     if model.startswith("qwen3:"):
         body["think"] = False
