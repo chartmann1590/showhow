@@ -267,3 +267,15 @@ def test_moments_about_one_thing_become_one_note():
                  (note(1, "Find", "Fuel"), note(3, "Find", "Rent")), (note(1, "Format"), note(3, "Number Format", useful=False)),
                  (note(1, "Save"), note(60, "Save", useful=False))):
         assert len(fold(a, b)) == 2
+
+
+def test_steps_with_one_title_are_one_step_when_nothing_new_happened():
+    def note(n, t, useful, **extra):
+        return {"n": n, "app": "App", "control": f"c{n}", "useful": useful, "title": "Pick a color", "instruction": "Pick one.",
+                "said": "", "what_changed": "",
+                "m": media.Moment(t, t + 0.5, "change", 0.9, 0.9, [0.1, 0.1, 0.2, 0.05], extra=extra)}
+
+    assert len(pipeline._assemble([], [note(1, 1, True), note(2, 9, False)])) == 1
+    assert len(pipeline._assemble([], [note(1, 1, True), note(2, 9, True)])) == 2
+    step, = pipeline._assemble([], [note(1, 1, True, keyboard=True)])
+    assert step["marker"] is None and step["box"]  # the mouse rested elsewhere while typing

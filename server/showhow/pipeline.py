@@ -584,11 +584,13 @@ def _fold(notes: list[dict]) -> list[dict]:
         if not n["useful"] and not n["control"].strip() and not text and n["said"]:
             continue  # talk over an unchanged screen
         last = out[-1] if out else None
-        if last and _same_control(last["control"], n["control"]) and n["m"].t - last["parts"][-1]["m"].end < 30:
-            old = last.get("new_text", "").strip()
+        old = last.get("new_text", "").strip() if last else ""
+        gap = n["m"].t - last["parts"][-1]["m"].end if last else 99
+        grown = len(old) > 5 and len(text) > len(old) and gap < 3 and old.lower() in text.lower()  # whatever the field is called
+        if last and (grown or _same_control(last["control"], n["control"])) and gap < 30:
             if old and text:
                 # Correcting or continuing within seconds is still the same typing.
-                soon = n["m"].t - last["parts"][-1]["m"].end < 8 and not (n["useful"] and last["useful"])
+                soon = gap < 8 and not (n["useful"] and last["useful"])
                 join = soon or _mentions(text.lower(), old) or _mentions(old.lower(), text)
             elif text:
                 join = "open" not in last["title"].lower()  # clicked into a field, then typed
@@ -623,7 +625,7 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
     return [_step(_with_text(w, group), [p for n in group for p in _parts(n)])
-            for w, group in _join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))]
+            for w, group in _join_twins(_join_menus(sorted(out, key=lambda s: s[1][0]["m"].t)))]
 
 
 def _parts(note: dict) -> list[dict]:
@@ -644,6 +646,9 @@ def _with_text(w: dict, notes: list[dict]) -> dict:
     """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
     said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
     missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and not _mentions(said, t)]
+    # Reading the same field twice can give the whole and a piece of it.
+    read = [t.lower() for n in notes for t in n["m"].extra.get("certain", [])]
+    missing = [t for t in missing if not any(t.lower() != o and t.lower() in o for o in read)]
     if missing:
         return {**w, "instruction": f"{w['instruction'].strip()} Type {_listed(list(dict.fromkeys(missing)))}."}
     for n in notes:
@@ -678,6 +683,32 @@ def _from_menu(a: dict, b: dict) -> bool:
     return bool(opened) and clicked and b["m"].t - a["m"].end < 8
 
 
+def _join_twins(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
+    """Two steps in a row with one title are one step, unless each did something of its own."""
+    out: list[tuple[dict, list[dict]]] = []
+    for w, notes in steps:
+        if out:
+            first, before = out[-1]
+            same = first["title"].strip().lower() == w["title"].strip().lower()
+            idle = not all(n.get("useful", True) for n in before + notes)
+            if same and idle and notes[0]["m"].t - _parts(before[-1])[-1]["m"].end < 20:
+                keep = max(first, w, key=lambda s: len(s["instruction"]))
+                out[-1] = ({**keep, "tip": first["tip"] or w["tip"]}, before + notes)
+                continue
+        out.append((w, notes))
+    return out
+
+
+def _pointed(m: media.Moment) -> bool:
+    """Whether the pointer shows where this happened. While someone types, it may be resting anywhere."""
+    if m.x is None:
+        return False
+    if m.kind != "change" or not m.extra.get("keyboard"):
+        return True
+    x, y, w, h = m.extra.get("typed") or m.box or (0, 0, 1, 1)
+    return x - 0.03 <= m.x <= x + w + 0.03 and y - 0.03 <= m.y <= y + h + 0.03
+
+
 def _join_menus(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
     """The writer often leaves "open the menu" as a step of its own."""
     out: list[tuple[dict, list[dict]]] = []
@@ -708,7 +739,7 @@ def _apps(notes: list[dict]) -> list[str]:
 
 def _step(w: dict, notes: list[dict]) -> dict:
     ms = [n["m"] for n in notes]
-    clicks = [m for m in ms if m.x is not None]
+    clicks = [m for m in ms if _pointed(m)]
     # A click is clearest just before it lands; typing and other changes are clearest once finished.
     lead = clicks[0] if clicks and ms[-1].x is not None else ms[-1]
     if len(notes) > 1 and _from_menu(notes[-2], notes[-1]):
