@@ -361,10 +361,14 @@ def line(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
 
 
 def around(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
-    """The same line, read together with what is around it. That goes better when a pointer or a caret touches it."""
+    """The same line, read together with what is around it. That goes better when a pointer or a caret touches it.
+
+    A word that goes on far behind the end is typed text together with what comes after it.
+    """
     x0, y0, x1, y1 = box
+    end = x1 + (y1 - y0) / 2
     found = [k for k in words(im, (max(0, x0 - 40), max(0, y0 - 30), min(im.width, x1 + 40), min(im.height, y1 + 30)))
-             if x0 < k.x + k.w / 2 < x1 and y0 < k.y + k.h / 2 < y1 and any(c.isalnum() for c in k.text)]
+             if x0 < k.x + k.w / 2 < x1 and k.x + k.w < end and y0 < k.y + k.h / 2 < y1 and any(c.isalnum() for c in k.text)]
     if not found:
         return "", 0.0
     found.sort(key=lambda k: k.x)

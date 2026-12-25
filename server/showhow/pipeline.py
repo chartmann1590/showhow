@@ -201,7 +201,7 @@ def _read_line(video: Path, shots: list[np.ndarray], n: int, box: tuple[int, int
     x0, y0, x1, y1 = box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4
     looks = [(Image.fromarray(shots[n]).convert("RGB"), 1.0)]
     for k in (n, n - keys.RATE // 2):  # half a second apart, so the caret is hidden in one of them
-        if k >= 0:
+        if k >= 0 and not keys.differs(shots[max(0, k - 1)], shots[n], box):
             with Image.open(media.frame(video, start + max(0, k - 0.5) / keys.RATE, tmp / "grown.jpg", 2560)) as im:
                 looks.append((im.convert("RGB"), im.width / shots[n].shape[1]))
     boxes = [tuple(round(v * big) for v in (x0, y0, x1, y1)) for _, big in looks]
