@@ -165,16 +165,22 @@ CLOSE = 10.0  # seconds of video looked at closely for typing, to keep memory us
 
 def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
     """Find text that grew letter by letter, and read it. Without recorded keys, only that counts as typed."""
-    if m.kind != "typing" and not (m.kind == "change" and (_keyed(m) or m.extra.get("typed"))):
+    spans = [(max(0.0, a - 0.4), b + 0.6) for a, b in media.typed_spans(m)]
+    if m.kind == "change" and not spans and (_keyed(m) or m.extra.get("typed")):
+        spans = [(m.before, m.after)]
+    grew, done = [], 0.0
+    for start, end in spans:
+        start = max(start, done)
+        while start < end - 0.2:
+            shots = media.grey(video, start, min(end, start + CLOSE), keys.RATE)
+            for box, n in keys.typed_areas(shots):
+                grew.append(_read_line(video, shots, n, box, start, tmp))
+            done = min(end, start + CLOSE)
+            start += CLOSE - 1
+    if not spans:
         return
-    grew, start = [], m.before
-    while start < m.after - 0.2:
-        shots = media.grey(video, start, min(m.after, start + CLOSE), keys.RATE)
-        for box, n in keys.typed_areas(shots):
-            grew.append(_read_line(video, shots, n, box, start, tmp))
-        start += CLOSE - 1
     if m.kind == "change":
-        m.extra["grew"] = bool(grew)
+        m.extra["grew"] = bool(grew or media.typed_spans(m))
     lines: list[str] = []
     for text in filter(None, grew):
         # Someone who pauses and goes on makes the same line longer.
@@ -392,7 +398,8 @@ def _hint(m: media.Moment) -> str:
     if m.kind == "click":
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
-        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _named(m) + _beside(m)
+        then = " Then they typed." if "fill" in m.extra else ""
+        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _named(m) + _beside(m) + then
     if m.extra.get("strip"):
         did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
                "the user used the keyboard, so do not say they clicked.")
@@ -425,6 +432,8 @@ def _hint(m: media.Moment) -> str:
 def _how(m: media.Moment) -> str:
     if _guessed(m):
         return "input unknown" if m.x is None or m.extra.get("keyboard") else "probably a click"
+    if m.kind == "click" and "fill" in m.extra:
+        return "clicked, then typed"
     return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
             "typing": "typed text", "shortcut": f"pressed {m.keys}",
             "change": "clicked, then typed" if "fill" in m.extra else "keyboard" if m.extra.get("keyboard") else
@@ -435,7 +444,7 @@ def _ignorable(m: media.Moment, useful: bool, said: str, typed: str = "") -> boo
     """The model sometimes calls a real page change unimportant, so it may only drop small, unnarrated ones."""
     if _by_keyboard(m) and typed.strip():
         return False
-    if m.extra.get("strip") and not useful and not said:
+    if m.extra.get("strip") and m.kind != "click" and not useful and not said:
         return True  # looked at closely, and nothing was typed
     if m.extra.get("keyboard") and not m.extra.get("typed") and m.weight < 0.008:
         # Some key was pressed and little happened: anything written about it would be a guess.

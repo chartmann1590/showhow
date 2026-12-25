@@ -405,6 +405,11 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
     return acts
 
 
+def typed_spans(m: Moment) -> list[tuple[float, float]]:
+    """When recorded typing took place, also inside a click it was joined to."""
+    return m.extra.get("keys") or ([(m.t, m.end)] if m.kind == "typing" else [])
+
+
 def _condense(acts: list[Moment], budget: int) -> list[Moment]:
     """Join closely related moments, so an hour of work becomes a guide someone can follow. Nothing is dropped."""
     def around(p: list[float], q: list[float]) -> list[float]:
@@ -422,6 +427,10 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
         else:
             out.extra["typed"] = p or q
         out.extra["during"] = b.extra.get("during")  # only how the last part ended matters
+        if typed_spans(a) or typed_spans(b):
+            out.extra["keys"] = typed_spans(a) + typed_spans(b)
+            if a.kind == "click":
+                out.extra["fill"] = True
         if keyed(b) and a.kind == "change" and not keyed(a):
             out.end = max(b.end, a.t + 1.3)  # a click, then typing: the finished text is what matters
         return out
