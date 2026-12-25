@@ -154,7 +154,8 @@ def test_the_model_is_released_before_its_memory_piles_up(monkeypatch):
     monkeypatch.setattr(ai.httpx, "post", post)
     for _ in range(20):
         ai._chat("m", [], {}, 1024, 10)
-    assert sent.count(0) == 2 and len(sent) == 20
+    gaps = [i for i, k in enumerate(sent) if k == 0]
+    assert len(sent) == 20 and [b - a for a, b in zip([-1, *gaps], gaps, strict=False)] == [5] * 4  # about 1 GB at most
 
 
 def test_searching_areas_of_many_sizes_keeps_memory_flat():
