@@ -23,7 +23,7 @@ module.exports = async (t) => {
     if (u.pathname === '/api/device/start') return say({ user_code: 'TEST', device_code: 'd', path: '/', expires_in: 60, interval: 0.2 })
     if (u.pathname === '/api/device/token') return say({ status: 'approved', token: 'test', user: { name: 'Test', email: 't@example.com' } })
     if (u.pathname === '/api/problems') { problems.push(JSON.parse(body)); return say({ ok: true }) }
-    if (u.pathname === '/api/downloads') return say({ files: ['win', 'mac'].map((system) => ({ system, arch: process.arch, version: offer })) })
+    if (u.pathname === '/api/downloads') return say({ files: ['windows', 'mac'].map((system) => ({ system, arch: process.arch, version: offer })) })
     if (u.pathname === '/api/recordings' && q.method === 'POST') { const n = String(Object.keys(got).length + 1).padStart(16, '0'); got[n] = []; return say({ id: n }) }
     if (u.pathname === '/api/recordings') return say([])
     if (u.pathname.endsWith('/upload')) { if (q.method === 'PUT') got[id].push(body); return say({ offset: Buffer.concat(got[id]).length, status: 'uploading' }) }

@@ -2,6 +2,7 @@
 import pytest
 
 from showhow import db, notify, problems
+from showhow.config import config
 
 P = {"app": "desktop", "version": "1.1.0", "system": "Windows 11", "message": "The recorder stopped",
      "detail": r"at C:\Users\jo\app.js for jo@example.com on https://my.example/x and 10.1.2.3 " + "k" * 40}
@@ -50,3 +51,13 @@ def test_server_errors_are_reported(admin, told):
         problems.server_error("Making a guide failed", exc)
     row = admin.get("/api/admin/problems").json()[0]
     assert row["app"] == "server" and row["message"].endswith("ValueError") and "bad thing" in row["detail"]
+
+
+def test_the_desktop_app_can_find_its_update(new_client):
+    """desktop/src/update.js looks for exactly these names."""
+    base = config.data_dir / "downloads"
+    base.mkdir(parents=True, exist_ok=True)
+    for name in ("Showhow-1.9.0-win-x64.exe", "Showhow-1.10.0-win-x64.exe", "Showhow-1.10.0-mac-arm64.dmg"):
+        (base / name).write_bytes(b"x")
+    files = new_client().get("/api/downloads").json()["files"]
+    assert {(f["system"], f["arch"], f["version"]) for f in files} == {("windows", "x64", "1.10.0"), ("mac", "arm64", "1.10.0")}
