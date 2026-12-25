@@ -1,5 +1,5 @@
 'use strict'
-let rec, streams = [], stopping = false
+let rec, streams = [], stopping = false, aliveInterval = null
 
 /** Crop on this computer, so nothing outside the chosen area is ever saved or sent. */
 function cropped(track, a) {
@@ -37,9 +37,9 @@ app.on('rec-start', async ({ mic, area }) => {
     rec.ondataavailable = (e) => { queue = queue.then(async () => { if (e.data.size) app.chunk(new Uint8Array(await e.data.arrayBuffer())) }) }
     rec.onstart = () => app.started()
     rec.onerror = (e) => app.failed(`The screen could not be captured${e.error ? ` (${e.error.name})` : ''}.`)
-    rec.onstop = () => queue.then(() => { streams.forEach((s) => s.getTracks().forEach((t) => t.stop())); app.stopped() })
+    rec.onstop = () => queue.then(() => { clearInterval(aliveInterval); streams.forEach((s) => s.getTracks().forEach((t) => t.stop())); app.stopped() })
     rec.start(1000)
-    setInterval(() => app.alive(), 2000)
+    aliveInterval = setInterval(() => app.alive(), 2000)
   } catch (e) {
     app.failed(e.name === 'NotAllowedError' ? 'Showhow needs permission to record the screen. Check your privacy settings.' : `The recording could not start. ${e.message}`)
   }
