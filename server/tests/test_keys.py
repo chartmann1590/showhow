@@ -58,6 +58,28 @@ def test_a_pointer_moving_along_a_line_is_not_typing():
     assert keys.typed_areas([screen(pointer=(280 + 14 * n, 205)) for n in range(16)]) == []
 
 
+def test_a_label_that_lights_up_under_the_pointer_is_not_typing():
+    def row(n):
+        im = Image.fromarray(screen((300, 200, NAME), pointer=(280 + 14 * n, 212)))
+        lit = np.asarray(im).copy()
+        lit[196:232, 290:300 + 16 * n] = np.maximum(lit[196:232, 290:300 + 16 * n].astype(int) - 50, 0)
+        return lit
+    assert keys.typed_areas([screen((300, 200, NAME)), *(row(n) for n in range(1, 16))]) == []
+
+
+def test_text_that_fades_in_is_not_typing():
+    empty, full = screen().astype(float), screen((300, 200, NAME)).astype(float)
+    x = np.arange(full.shape[1])
+    # It fades in from left to right, but all of it is faintly there from the start.
+    fade = [np.clip(0.3 + (n * 30 + 330 - x) / 60, 0.3, 1) for n in range(12)]
+    assert keys.typed_areas([empty.astype(np.uint8), *((empty + (full - empty) * f).astype(np.uint8) for f in fade)]) == []
+
+
+def test_the_same_line_with_its_neighbour_is_not_new_text():
+    assert keys.around("Weekly plan", "Weekly My Files plan") and keys.around("Weekly plan", "2 Weekly plan")
+    assert not keys.around("Weekly plan", "Weekly plan for May") and not keys.around("Weekly plan", "Lunch order")
+
+
 def test_a_progress_bar_is_not_typing():
     assert keys.typed_areas([screen(bar=12 * n) for n in range(20)]) == []
 

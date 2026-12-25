@@ -28,6 +28,26 @@ def _is_text(part: np.ndarray) -> bool:
     return bool(turns >= 2)
 
 
+def _shown(final: np.ndarray, earlier: np.ndarray) -> float:
+    """Which part of the letters was visible before. It compares outlines, so a row that lights up makes no difference."""
+    now = np.abs(np.diff(final.astype(np.int16), axis=1)) > 30
+    then = np.abs(np.diff(earlier.astype(np.int16), axis=1)) > 12
+    return float(then[now].mean()) if now.sum() >= 12 else 0.0
+
+
+def _in_order(ims: list[np.ndarray], chain: dict) -> bool:
+    """Typed letters weren't there before, and the ones to the right are still missing while someone types.
+
+    A tooltip, a fading page or a label that the pointer passes shows its text at once, or had it all along.
+    """
+    x0, y0, x1, y1 = chain["box"]
+    final = chain["now"][y0:y1]
+    if _shown(final[:, x0:x1], chain["was"][y0:y1, x0:x1]) > 0.6:
+        return False
+    ahead = [_shown(final[:, edge + 6:x1], ims[n][y0:y1, edge + 6:x1]) for n, edge in chain["path"] if x1 - edge > 24]
+    return not ahead or float(np.median(ahead)) < 0.5
+
+
 def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int], int]]:
     """Where text grew letter by letter, as (x0, y0, x1, y1), and in which picture it was complete.
 
@@ -58,14 +78,17 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
                 if (_apart(left, was) > 40).mean() > 0.06:
                     continue  # what was there is gone again: a pointer
                 c.update(box=(min(x0, a[0]), min(y0, a[1]), x1, max(y1, a[3])), n=n, now=ims[n], steps=c["steps"] + 1)
+                c["path"].append((n, x1))
                 break
             else:
-                chains.append({"box": (x0, y0, x1, y1), "n": n, "now": ims[n], "was": ims[n - 1], "steps": 1})
+                chains.append({"box": (x0, y0, x1, y1), "n": n, "now": ims[n], "was": ims[n - 1], "steps": 1,
+                               "path": [(n, x1)]})
     out = []
     for c in chains:
         x0, y0, x1, y1 = c["box"]
         new, old = c["now"][y0:y1, x0:x1], c["was"][y0:y1, x0:x1]
-        if c["steps"] >= 3 and x1 - x0 >= 2 * (y1 - y0) and _is_text(new) and (_apart(new, old) > 30).any(0).mean() > 0.4:
+        if c["steps"] >= 3 and x1 - x0 >= 2 * (y1 - y0) and _is_text(new) and (_apart(new, old) > 30).any(0).mean() > 0.4 and \
+                _in_order(ims, c):
             out.append(_whole(ims, c["box"], c["n"]))
     return out
 
@@ -92,6 +115,13 @@ def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tup
         return end
 
     return (min(x0, reach(x0 + 2, -1)), y0, max(x1, reach(x1 - 3, 1) + 1), y1), n
+
+
+def around(line: str, text: str) -> bool:
+    """Whether the text is that line with other words before it or in the middle. Typing only adds words at the end."""
+    a, b = ([re.sub(r"\W", "", w.lower()) for w in t.split()] for t in (line, text))
+    rest = iter(b)
+    return len(a) > 1 and len(b) > len(a) and b[:len(a)] != a and all(w in rest for w in a)
 
 
 def join(old: str, new: str) -> str | None:

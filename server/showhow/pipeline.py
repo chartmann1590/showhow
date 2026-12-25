@@ -189,6 +189,8 @@ def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
         m.extra["apart"] = m.x is not None and not (x - 0.05 < m.x < x + w + 0.08 and y - 0.05 < m.y < y + h + 0.05)
     lines: list[str] = []
     for text in filter(None, grew):
+        if any(keys.around(line, text) for line in lines):
+            continue  # the same line, read together with what is next to it or shown a second time
         # Someone who pauses and goes on makes the same line longer.
         whole = keys.join(lines[-1], text) if lines else None
         lines = [*lines[:-1], whole] if whole else [*lines, text]
@@ -248,9 +250,9 @@ def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | N
         if word.w < 2.5 * max(word.h, 14) and word.x - 14 < x < word.x + word.w and word.y - 14 < y < word.y + word.h:
             lines = []
     if m.kind == "change" and not m.extra.get("grew"):
-        # A fast typist, a pasted line or numbers in cells are possible, but several lines at once are a list or a preview.
+        # Numbers in cells are too short to see them grow. Other text that is suddenly there is a tooltip, a list or a preview.
         words = [e for ln in ocr.entries(lines) for e in ln]
-        if m.weight > 0.02 or len(lines) != 1 and any(not e[:1].isdigit() or len(e) > 12 for e in words):
+        if m.weight > 0.02 or any(not e[:1].isdigit() or len(e) > 12 for e in words):
             lines = []
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
