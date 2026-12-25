@@ -91,6 +91,14 @@ def test_only_more_than_a_caret_is_a_difference():
     assert keys.differs(shot(NAME[:-2], 495), screen((300, 200, NAME)), box)
 
 
+def test_the_line_is_looked_at_again_when_the_pointer_has_left_it():
+    box, clear = (296, 196, 520, 230), screen((300, 200, NAME))
+    covered = screen((300, 200, NAME), pointer=(420, 205))
+    assert keys.uncovered(covered, clear, box)
+    assert not keys.uncovered(covered, covered, box)
+    assert not keys.uncovered(covered, screen((300, 200, "Something else entirely")), box)
+
+
 def test_a_label_that_slides_to_the_right_is_not_typing():
     assert keys.typed_areas([screen((300 + 14 * n, 200, NAME)) for n in range(16)]) == []
 

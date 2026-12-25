@@ -155,6 +155,13 @@ def differs(a: np.ndarray, b: np.ndarray, box: tuple[int, int, int, int]) -> boo
     return bool((_apart(a[y0:y1, x0:x1], b[y0:y1, x0:x1]) > 40).any(0).sum() > 4)
 
 
+def uncovered(shot: np.ndarray, later: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """Whether the same line is still there, and only something small such as the pointer has left it."""
+    x0, y0, x1, y1 = box
+    changed = np.flatnonzero((_apart(shot[y0:y1, x0:x1], later[y0:y1, x0:x1]) > 40).any(0))
+    return 4 < len(changed) and np.ptp(changed) < 1.5 * (y1 - y0) and np.ptp(changed) < 0.4 * (x1 - x0)
+
+
 def around(line: str, text: str) -> bool:
     """Whether the text is that line with other words before it or in the middle. Typing only adds words at the end."""
     a, b = ([re.sub(r"\W", "", w.lower()) for w in t.split()] for t in (line, text))

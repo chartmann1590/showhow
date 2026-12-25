@@ -199,13 +199,29 @@ def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
 
 def _read_line(video: Path, shots: list[np.ndarray], n: int, box: tuple[int, int, int, int], start: float, tmp: Path) -> str:
     x0, y0, x1, y1 = box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4
-    looks = [(Image.fromarray(shots[n]).convert("RGB"), 1.0)]
+    times = []
     for k in (n, n - keys.RATE // 2):  # half a second apart, so the caret is hidden in one of them
         if k >= 0 and not keys.differs(shots[max(0, k - 1)], shots[n], box):
-            with Image.open(media.frame(video, start + max(0, k - 0.5) / keys.RATE, tmp / "grown.jpg", 2560)) as im:
-                looks.append((im.convert("RGB"), im.width / shots[n].shape[1]))
+            times.append(start + max(0, k - 0.5) / keys.RATE)
+        elif k == n:
+            times.append(start + n / keys.RATE)  # the last letter has only just appeared
+    # The pointer often stays on a field while someone types. Look again when it has moved on.
+    first, bare = start + n / keys.RATE, False
+    for i, shot in enumerate(media.grey(video, first, first + 4, 2)):
+        if shot.shape == shots[n].shape and keys.uncovered(shots[n], shot, box):
+            times.append(first + (i + 0.4) / 2)
+            bare = True
+            break
+    looks = [(Image.fromarray(shots[n]).convert("RGB"), 1.0)]
+    for t in times:
+        with Image.open(media.frame(video, t, tmp / "grown.jpg", 2560)) as im:
+            looks.append((im.convert("RGB"), im.width / shots[n].shape[1]))
     boxes = [tuple(round(v * big) for v in (x0, y0, x1, y1)) for _, big in looks]
-    return ocr.clearest([read(im, b) for (im, _), b in zip(looks, boxes, strict=True) for read in (ocr.line, ocr.around)])
+    found = [read(im, b) for (im, _), b in zip(looks, boxes, strict=True) for read in (ocr.line, ocr.around)]
+    best = ocr.clearest(found)
+    # A pointer can look like a word of its own, so the picture without it wins.
+    text, sure = max(found[-2:], key=lambda f: f[1])
+    return text if bare and sure > 85 and len(text.split()) >= len(best.split()) - 1 else best
 
 
 def _guessed(m: media.Moment) -> bool:
