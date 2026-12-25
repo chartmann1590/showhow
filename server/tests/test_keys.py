@@ -245,3 +245,15 @@ def test_the_window_title_names_the_app(tmp_path):
     assert not ocr.available or "Notebook" in pipeline._window(tmp_path / "a.png")
     Image.new("RGB", (1920, 1080), (245, 245, 245)).save(tmp_path / "b.png")
     assert pipeline._window(tmp_path / "b.png") == ""
+
+
+@pytest.mark.parametrize("wrote, reads", [
+    ("**Export** button to save it.", "Click the **Export** button to save it."),
+    ("**Choose files...** to add one.", "Click **Choose files...** to add one."),
+    ("**Export** opens a window.", "**Export** opens a window."),
+    ("Click **Export** to save it.", "Click **Export** to save it."),
+])
+def test_an_instruction_says_what_to_do(wrote, reads):
+    n = note(1, 3, "Export the plan")
+    w = {"from": [1], "title": "Export the plan", "instruction": wrote, "result": "", "tip": "", "caption": "x"}
+    assert pipeline._assemble([w], [n])[0]["instruction"] == reads
