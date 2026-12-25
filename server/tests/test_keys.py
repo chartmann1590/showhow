@@ -134,3 +134,19 @@ def test_the_writer_cannot_make_up_typing():
     assert titles(note(1, 3, "Open the Summary folder"), written=[made_up]) == ["Open the Summary folder"]
     assert titles(note(1, 3, "Fill the box", keyboard=True, grew=True), written=[made_up]) == ["Enter the name"]
     assert titles(note(1, 3, "Fill the box", said="and type Summary here"), written=[made_up]) == ["Enter the name"]
+
+
+def test_typing_joined_to_a_click_keeps_its_seconds(monkeypatch, tmp_path):
+    acts = [media.Moment(4, 5, "click", 0.5, 0.5), media.Moment(6, 8, "typing"), media.Moment(9, 12, "typing"),
+            media.Moment(30, 31, "click", 0.9, 0.9)]
+    first, second = media._condense(acts, 2)
+    assert first.kind == "click" and media.typed_spans(first) == [(6, 8), (9, 12)] and not media.typed_spans(second)
+    looked = []
+    monkeypatch.setattr(media, "grey", lambda video, start, end, rate: looked.append((start, end)) or [screen()] * 12)
+    monkeypatch.setattr(keys, "typed_areas", lambda shots: [((0, 0, 9, 9), 5)])
+    monkeypatch.setattr(pipeline, "_read_line", lambda *a: "Quarterly sales")
+    pipeline._check_typing(tmp_path / "none.mp4", first, tmp_path)
+    pipeline._read_typing(tmp_path / "none.mp4", first, tmp_path)
+    assert looked == [(5.6, 8.6), (8.6, 12.6)] and first.extra["read"] == [["Quarterly sales"]]
+    assert pipeline._how(first) == "clicked, then typed" and "Then they typed" in pipeline._hint(first)
+    assert pipeline._by_keyboard(first)
