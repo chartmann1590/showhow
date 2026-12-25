@@ -397,6 +397,10 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
             cause[-1].end = max(cause[-1].end, min(c.end, max(cause[-1].end, cause[-1].t) + 4))
         else:
             alone.append(c)
+    if sum(e["type"] == "click" for e in events) >= 3:
+        # The recorder clearly sees the clicks and keys, so what else changed did so by itself: a slideshow, a video, a message.
+        alone = []
+        acts = [a for a in acts if not _to_front(a)]
     acts = sorted(acts + alone, key=lambda a: a.t)
     acts = _condense(acts, min(limit, 60 + round(duration / 60 * 9)))
     for i, a in enumerate(acts):
@@ -406,6 +410,12 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         settled = a.end + (0.9 if "to" in a.extra else 0.25) if a.kind != "click" or "to" in a.extra else max(a.end, a.t + 0.9)
         a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
     return acts
+
+
+def _to_front(m: Moment) -> bool:
+    """A click on an empty title bar only brings a window to the front. Browser tabs up there change the whole page."""
+    return m.kind == "click" and m.y is not None and m.y < 0.018 and m.weight < 0.03 and "to" not in m.extra and \
+        m.extra.get("button") == "left"
 
 
 def typed_spans(m: Moment) -> list[tuple[float, float]]:
