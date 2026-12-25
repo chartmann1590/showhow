@@ -186,7 +186,7 @@ async function checkUpdate(asked) {
   if (!config.server) throw new Error('Connect to your server first. Updates come from there.')
   checked = Date.now()
   const { files } = await api().call('/downloads')
-  const found = newer(files, app.getVersion(), mac ? 'mac' : 'win', process.arch)
+  const found = newer(files, app.getVersion(), mac ? 'mac' : 'windows', process.arch)
   if (found && found !== update && !asked) notify('A new version of Showhow is ready', `Get version ${found} from your server.`, `${config.server}/download`)
   update = found
   publish()

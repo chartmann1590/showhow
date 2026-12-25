@@ -49,8 +49,8 @@ test('an unfinished recording comes back with its clicks and waits for a decisio
   assert.deepEqual(recover(d, ''), [])
 })
 test('updates are found for this kind of computer only', () => {
-  const f = [{ system: 'win', arch: 'x64', version: '1.9.0' }, { system: 'win', arch: 'x64', version: '1.10.0' }, { system: 'mac', arch: 'arm64', version: '2.0.0' }]
-  assert.equal(newer(f, '1.2.0', 'win', 'x64'), '1.10.0')
-  assert.equal(newer(f, '1.10.0', 'win', 'x64'), ''); assert.equal(newer(f, '3.0.0', 'mac', 'arm64'), '')
-  assert.equal(newer(f, '1.0.0', 'mac', 'arm64'), '2.0.0'); assert.equal(newer(f, '1.0.0', 'mac', 'x64'), ''); assert.equal(newer([], '1.0.0', 'win', 'x64'), '')
+  const f = [{ system: 'windows', arch: 'x64', version: '1.9.0' }, { system: 'windows', arch: 'x64', version: '1.10.0' }, { system: 'mac', arch: 'arm64', version: '2.0.0' }]
+  assert.equal(newer(f, '1.2.0', 'windows', 'x64'), '1.10.0')
+  assert.equal(newer(f, '1.10.0', 'windows', 'x64'), ''); assert.equal(newer(f, '3.0.0', 'mac', 'arm64'), '')
+  assert.equal(newer(f, '1.0.0', 'mac', 'arm64'), '2.0.0'); assert.equal(newer(f, '1.0.0', 'mac', 'x64'), ''); assert.equal(newer([], '1.0.0', 'windows', 'x64'), '')
 })
