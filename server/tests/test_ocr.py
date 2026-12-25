@@ -34,6 +34,11 @@ def test_a_formula_counts_and_its_result_does_not(tmp_path):
     assert read and read[0][0].startswith("=SUM")
 
 
+def test_buttons_beside_a_formula_bar_are_not_typed(tmp_path):
+    shots = [screen(tmp_path / "0.png"), *(screen(tmp_path / f"{n}.png", (360, 120, "Xv"), (400, 120, "1178")) for n in (1, 2))]
+    assert ocr.entries(ocr.typed(shots, pipeline._changed)) == [["1178"]]
+
+
 def test_letters_behind_the_pointer_are_read_later(tmp_path):
     def shot(name, *texts, pointer=None):
         path = screen(tmp_path / name, *texts)

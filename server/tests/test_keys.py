@@ -46,6 +46,63 @@ def test_two_letters_between_pictures_and_pauses_are_still_typing():
     assert keys.typed_areas(shots)
 
 
+def test_typing_in_front_of_other_text_finds_only_the_new_letters():
+    def line(n, caret=True):
+        im = Image.fromarray(screen((300, 200, NAME[:n])))
+        x = 300 + round(FONT.getlength(NAME[:n]))
+        d = ImageDraw.Draw(im)
+        d.text((x + 2, 200), "Old words here", 20, FONT)
+        if caret:
+            d.line((x, 200, x, 226), 20)
+        return np.asarray(im)
+    end = 300 + FONT.getlength(NAME)
+    for step in (1, 3):
+        ((x0, _, x1, _), _), = keys.typed_areas([line(n) for n in range(0, len(NAME) + 1, step)])
+        assert x0 < 310 and end - 24 < x1 < end + 4
+
+
+def test_a_short_label_behind_a_field_moves_along_with_the_typing():
+    def field(n):
+        im = Image.fromarray(screen((300, 200, NAME[:n])))
+        x = 300 + round(FONT.getlength(NAME[:n]))
+        d = ImageDraw.Draw(im)
+        d.line((x, 202, x, 224), 20)
+        d.rectangle((294, 198, x + 6, 228), outline=90)
+        d.text((x + 20, 200), "10s", 20, FONT)
+        return np.asarray(im)
+    ((x0, _, x1, _), _), = keys.typed_areas([field(n) for n in range(len(NAME) + 1)])
+    assert x0 < 310 and abs(x1 - 300 - FONT.getlength(NAME)) < 24
+
+
+@pytest.mark.skipif(not ocr.available, reason="needs Tesseract")
+def test_a_word_that_goes_on_behind_the_caret_is_not_read():
+    im = Image.fromarray(screen((300, 200, f"Send the {NAME}"))).convert("RGB")
+    x = round(300 + FONT.getlength("Send the Quart"))
+    assert ocr.around(im, (296, 196, x, 230))[0] == "Send the"
+
+
+def test_only_more_than_a_caret_is_a_difference():
+    box = (290, 196, 520, 230)
+    def shot(text, x):
+        im = Image.fromarray(screen((300, 200, text)))
+        ImageDraw.Draw(im).line((x, 200, x + 1, 226), 20)
+        return np.asarray(im)
+    assert not keys.differs(shot(NAME, 512), screen((300, 200, NAME)), box)
+    assert keys.differs(shot(NAME[:-2], 495), screen((300, 200, NAME)), box)
+
+
+def test_the_line_is_looked_at_again_when_the_pointer_has_left_it():
+    box, clear = (296, 196, 520, 230), screen((300, 200, NAME))
+    covered = screen((300, 200, NAME), pointer=(420, 205))
+    assert keys.uncovered(covered, clear, box)
+    assert not keys.uncovered(covered, covered, box)
+    assert not keys.uncovered(covered, screen((300, 200, "Something else entirely")), box)
+
+
+def test_a_label_that_slides_to_the_right_is_not_typing():
+    assert keys.typed_areas([screen((300 + 14 * n, 200, NAME)) for n in range(16)]) == []
+
+
 def test_text_that_is_shown_at_once_is_not_typing():
     empty = screen()
     assert keys.typed_areas([empty, empty, screen((300, 200, NAME)), screen((300, 200, NAME))]) == []

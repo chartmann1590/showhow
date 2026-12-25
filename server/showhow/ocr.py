@@ -2,6 +2,7 @@
 import csv
 import difflib
 import io
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from .light import relit
 
 available = shutil.which("tesseract") is not None
 MOST_FRAMES = 16
+CANCEL_ACCEPT = re.compile("[xX\u00d7\u2715\u2717][v\u221a\u2713]")  # a cross and a tick, read as letters
 
 
 @dataclass
@@ -272,6 +274,8 @@ def typed(frames: list[Path], changed, later: Path | None = None, pace: float = 
                 return slice(int(k.y), int(k.y + k.h) + 1), slice(int(k.x), int(k.x + k.w) + 1)
             kept = [k for k in kept if not (np.ptp(now[spot(k)]) > 60 and np.abs(was[spot(k)] - now[spot(k)]).mean() < 6)]
     kept = [k for k in kept if not any(_same_place(o, k) and o.text == k.text for o in pushed)]
+    # While someone types in a cell, buttons to cancel and accept it appear next to the formula bar.
+    kept = [k for k in kept if not CANCEL_ACCEPT.fullmatch(k.text)]
     # A formula bar shows what is typed in the cell below it.
     kept = [k for k in kept if not any(o is not k and o.y > k.y + k.h and _alike(o.text, k.text) for o in kept)]
     active = [n for n, share in enumerate(size) if n >= _calm(size) and share > 0.1 * max(size[_calm(size):])]
@@ -361,10 +365,14 @@ def line(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
 
 
 def around(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
-    """The same line, read together with what is around it. That goes better when a pointer or a caret touches it."""
+    """The same line, read together with what is around it. That goes better when a pointer or a caret touches it.
+
+    A word that goes on far behind the end is typed text together with what comes after it.
+    """
     x0, y0, x1, y1 = box
+    end = x1 + (y1 - y0) / 2
     found = [k for k in words(im, (max(0, x0 - 40), max(0, y0 - 30), min(im.width, x1 + 40), min(im.height, y1 + 30)))
-             if x0 < k.x + k.w / 2 < x1 and y0 < k.y + k.h / 2 < y1 and any(c.isalnum() for c in k.text)]
+             if x0 < k.x + k.w / 2 < x1 and k.x + k.w < end and y0 < k.y + k.h / 2 < y1 and any(c.isalnum() for c in k.text)]
     if not found:
         return "", 0.0
     found.sort(key=lambda k: k.x)

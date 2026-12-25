@@ -44,8 +44,25 @@ def _in_order(ims: list[np.ndarray], chain: dict) -> bool:
     final = chain["now"][y0:y1]
     if _shown(final[:, x0:x1], chain["was"][y0:y1, x0:x1]) > 0.6:
         return False
+    if chain["pushed"] > chain["steps"] / 2:
+        return True  # other text made room for it, letter by letter
     ahead = [_shown(final[:, edge + 6:x1], ims[n][y0:y1, edge + 6:x1]) for n, edge in chain["path"] if x1 - edge > 24]
     return not ahead or float(np.median(ahead)) < 0.5
+
+
+def _pushed(now: np.ndarray, before: np.ndarray) -> int:
+    """How far the text at the end of a changed area moved to the right, because someone typed in front of it. 0 if it didn't."""
+    height, width = now.shape
+    shortest = max(24, height)
+    best, least = 0, 0.6
+    for step in range(3, min(width - shortest, 6 * height) + 1):
+        tail = before[:, :width - step]
+        still = (_apart(now[:, :width - step], tail) > 60).mean()
+        moved = (_apart(now[:, step:], tail) > 60).mean()
+        # It can move by half a pixel, so it doesn't have to be exactly the same.
+        if still > 0.05 and moved < least * still and _is_text(tail):
+            best, least = step, moved / still
+    return best
 
 
 def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int], int]]:
@@ -66,7 +83,11 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
             continue  # nothing, or a page, a menu or a video
         for b in blobs(cells, 3):
             x0, y0, x1, y1 = (v * CELL for v in b)
-            if y1 - y0 > tall or x1 - x0 > w // 4:
+            if y1 - y0 > tall:
+                continue
+            push = _pushed(ims[n][y0:y1, x0:x1], ims[n - 1][y0:y1, x0:x1])
+            x1 = x0 + push if push else x1  # only the new letters, not the text that made room for them
+            if x1 - x0 > w // 4:
                 continue
             for c in chains:
                 a = c["box"]
@@ -77,24 +98,33 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
                 was = c["now"][a[1]:a[3], a[0]:max(a[0] + 4, a[2] - 12)]
                 if (_apart(left, was) > 40).mean() > 0.06:
                     continue  # what was there is gone again: a pointer
-                c.update(box=(min(x0, a[0]), min(y0, a[1]), x1, max(y1, a[3])), n=n, now=ims[n], steps=c["steps"] + 1)
+                c.update(box=(min(x0, a[0]), min(y0, a[1]), x1, max(y1, a[3])), n=n, now=ims[n], steps=c["steps"] + 1,
+                         pushed=c["pushed"] + bool(push))
                 c["path"].append((n, x1))
+                c["rows"].append((y0, y1))
                 break
             else:
                 chains.append({"box": (x0, y0, x1, y1), "n": n, "now": ims[n], "was": ims[n - 1], "steps": 1,
-                               "path": [(n, x1)]})
+                               "path": [(n, x1)], "rows": [(y0, y1)], "pushed": int(bool(push))})
     out = []
     for c in chains:
         x0, y0, x1, y1 = c["box"]
         new, old = c["now"][y0:y1, x0:x1], c["was"][y0:y1, x0:x1]
         if c["steps"] >= 3 and x1 - x0 >= 2 * (y1 - y0) and _is_text(new) and (_apart(new, old) > 30).any(0).mean() > 0.4 and \
                 _in_order(ims, c):
-            out.append(_whole(ims, c["box"], c["n"]))
+            pushed = c["pushed"] > c["steps"] / 2
+            if pushed:  # every change shows a whole line, so one that is taller has something else in it
+                y0, y1 = (int(v) for v in np.median(c["rows"], axis=0))
+            out.append(_whole(ims, (x0, y0, x1, y1), c["n"], pushed))
     return out
 
 
-def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tuple[tuple[int, int, int, int], int]:
-    """The first letter can blend in with the caret, and the last ones can come together. Take the line up to its ends."""
+def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int, pushed: bool) -> \
+        tuple[tuple[int, int, int, int], int]:
+    """The first letter can blend in with the caret, and the last ones can come together. Take the line up to its ends.
+
+    With `pushed`, text that was there before comes right behind the caret, so only the first word is completed.
+    """
     x0, y0, x1, y1 = box
     for k in range(n + 1, min(n + RATE // 2, len(ims))):
         if (_apart(ims[k][y0:y1, x0:max(x0 + 4, x1 - 12)], ims[n][y0:y1, x0:max(x0 + 4, x1 - 12)]) > 40).mean() > 0.02:
@@ -104,7 +134,7 @@ def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tup
     ink = np.abs(row - np.median(row[:, x0:x1])) > 35
     drawn = ink.any(0) & (ink.mean(0) < 0.9)  # the border of a field runs from top to bottom
     border = ink.mean(0) >= 0.9
-    space = max(6, round(0.45 * (y1 - y0)))
+    space = 3 if pushed else max(6, round(0.45 * (y1 - y0)))
 
     def reach(x: int, step: int) -> int:
         end, gap = x, 0
@@ -114,7 +144,22 @@ def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tup
             x += step
         return end
 
+    if pushed:
+        return (min(x0, reach(x0 + 2, -1)), y0, x1 - 4, y1), n
     return (min(x0, reach(x0 + 2, -1)), y0, max(x1, reach(x1 - 3, 1) + 1), y1), n
+
+
+def differs(a: np.ndarray, b: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """Whether more than a caret changed in that part of the screen."""
+    x0, y0, x1, y1 = box
+    return bool((_apart(a[y0:y1, x0:x1], b[y0:y1, x0:x1]) > 40).any(0).sum() > 4)
+
+
+def uncovered(shot: np.ndarray, later: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """Whether the same line is still there, and only something small such as the pointer has left it."""
+    x0, y0, x1, y1 = box
+    changed = np.flatnonzero((_apart(shot[y0:y1, x0:x1], later[y0:y1, x0:x1]) > 40).any(0))
+    return 4 < len(changed) and np.ptp(changed) < 1.5 * (y1 - y0) and np.ptp(changed) < 0.4 * (x1 - x0)
 
 
 def around(line: str, text: str) -> bool:
