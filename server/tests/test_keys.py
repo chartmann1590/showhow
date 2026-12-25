@@ -306,6 +306,8 @@ def test_the_window_title_names_the_app(tmp_path):
 
 @pytest.mark.parametrize("wrote, reads", [
     ("**Export** button to save it.", "Click the **Export** button to save it."),
+    ('**Click** the "Save and send" button. It closes.', "Click the **Save and send** button. It closes."),
+    ("**Select** the **Total** row.", "Select the **Total** row."),
     ("**Choose files...** to add one.", "Click **Choose files...** to add one."),
     ("**Export** opens a window.", "**Export** opens a window."),
     ("Click **Export** to save it.", "Click **Export** to save it."),

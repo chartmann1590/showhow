@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Showhow: free, self-hosted SOP generator from screen recordings</title>
+<meta name="description" content="Record a task once and get a step-by-step guide with marked-up screenshots and a captioned video. Showhow is free, open source, and its AI runs on your own server.">
+<link rel="canonical" href="https://chartmann1590.github.io/showhow/">
+<meta name="robots" content="index, follow, max-image-preview:large, max-video-preview:-1">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f131a" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Showhow">
+<meta property="og:url" content="https://chartmann1590.github.io/showhow/">
+<meta property="og:title" content="Record it once. Showhow writes the guide.">
+<meta property="og:description" content="Turn a screen recording into a step-by-step guide with screenshots and a captioned video. Free, open source, and private: the AI runs on your own server.">
+<meta property="og:image" content="https://chartmann1590.github.io/showhow/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A finished Showhow guide: the recording on the left, numbered steps with screenshots on the right">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="assets/onest.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://chartmann1590.github.io/showhow/#org",
+   "name": "Hartmann Studios",
+   "url": "https://chartmann1590.github.io/",
+   "logo": "https://chartmann1590.github.io/showhow/assets/icon.svg"
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://chartmann1590.github.io/showhow/#site",
+   "url": "https://chartmann1590.github.io/showhow/",
+   "name": "Showhow",
+   "inLanguage": "en",
+   "publisher": {
+    "@id": "https://chartmann1590.github.io/showhow/#org"
+   }
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://chartmann1590.github.io/showhow/#app",
+   "name": "Showhow",
+   "url": "https://chartmann1590.github.io/showhow/",
+   "description": "Self-hosted software that turns screen recordings into step-by-step guides with screenshots and captioned videos, using AI on your own hardware.",
+   "applicationCategory": "BusinessApplication",
+   "operatingSystem": "Linux, Windows, macOS, Docker",
+   "softwareVersion": "1.2.0",
+   "license": "https://opensource.org/license/mit",
+   "isAccessibleForFree": true,
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   },
+   "downloadUrl": "https://github.com/chartmann1590/showhow/releases/latest",
+   "sameAs": "https://github.com/chartmann1590/showhow",
+   "screenshot": "https://chartmann1590.github.io/showhow/assets/guide.webp",
+   "featureList": [
+    "Screen recording from the browser or a desktop app",
+    "Step-by-step guides with marked-up screenshots",
+    "Captioned video",
+    "PDF and Markdown export",
+    "Single sign-on",
+    "On-device AI"
+   ],
+   "publisher": {
+    "@id": "https://chartmann1590.github.io/showhow/#org"
+   },
+   "video": {
+    "@id": "https://chartmann1590.github.io/showhow/#video"
+   }
+  },
+  {
+   "@type": "VideoObject",
+   "@id": "https://chartmann1590.github.io/showhow/#video",
+   "name": "Showhow: turn a screen recording into a step-by-step guide",
+   "description": "Record a task once and Showhow writes the guide: numbered steps, marked-up screenshots and a captioned video. The AI runs on your own server.",
+   "thumbnailUrl": [
+    "https://chartmann1590.github.io/showhow/assets/how-it-works.jpg"
+   ],
+   "uploadDate": "2026-12-25T15:00:00Z",
+   "duration": "PT1M6S",
+   "contentUrl": "https://chartmann1590.github.io/showhow/assets/how-it-works.mp4",
+   "inLanguage": "en",
+   "publisher": {
+    "@id": "https://chartmann1590.github.io/showhow/#org"
+   },
+   "transcript": "You know how to do it. Writing it down is the part nobody has time for. Showhow writes it for you. Record the task once, the way you always do it. Choose your screen, one window, or just an area. Then do the job. Here, we are sending an invoice. A vision model on your own server watches the recording, and works out every step. You get a written guide. Every step has a screenshot, with the right button circled. You also get a video. The captions sit below the picture, so they never cover anything. Fix a word if you need to. Then share a link, or download a PDF, a video, or Markdown. No cloud AI. The recording, the model, and the guides stay on hardware you choose. Showhow is free, and open source. Get it on GitHub."
+  },
+  {
+   "@type": "FAQPage",
+   "@id": "https://chartmann1590.github.io/showhow/#faq",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "Is it really free?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Showhow is open source under the MIT license, with no paid plan, no user limit and no watermark. You need your own computer or server to run it."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What hardware do I need?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "A graphics card with 6 GB of memory or more for the AI models. We develop on a GTX 1660 Ti, a card from 2019. The Showhow server itself is light and can run on a different machine."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How long does a guide take?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Expect about 20 seconds per step on a GTX 1660 Ti, plus about a minute of writing. The invoice recording above took around three minutes. Recordings of an hour or more can take several hours. A newer card is much faster."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How accurate are the guides?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Good, not perfect. Showhow reads typed text and button names from the screen itself, so most steps need no changes. Read a guide through before you share it, and check the screenshots for private details. The desktop app gives the best results because it knows exactly where you clicked."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I use it at work without sending screens to a cloud service?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes, that is what it is made for. The AI models run on your hardware, guides are visible only to their owner until shared, and there is no telemetry. YouTube import, email and Google Drive backup do use the internet, but only if you use them."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Which systems does it run on?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "The server runs in Docker, or directly on Linux. You can record from Chrome, Edge or Firefox on any computer, or with the desktop app for Windows and macOS."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Why does Windows or macOS warn me about the desktop app?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "The installers aren't signed with a paid certificate yet, so your system can't name the publisher. The code is public, and the documentation explains how to open the app the first time."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can it make a guide from a YouTube tutorial?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Paste the link and Showhow watches and transcribes the video like any recording. Only use videos you own or have permission to use."
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="logo" href="./"><img src="assets/icon.svg" width="32" height="32" alt="">Showhow</a>
+  <nav aria-label="Main">
+    <a href="#video">Video</a>
+    <a href="#setup">Set up</a>
+    <a href="make-an-sop/">Writing SOPs</a>
+    <a href="https://github.com/chartmann1590/showhow">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<div class="hero wrap">
+  <div class="hero-text">
+    <h1>Record it once. Showhow writes the guide.</h1>
+    <div>
+      <p class="lede">Turn a screen recording into a step-by-step guide with screenshots and a captioned video. Free, open source, and the AI runs on your own server.</p>
+      <div class="actions"><a class="btn" href="#setup">Set it up</a><a class="btn quiet" href="#video">Watch the video</a></div>
+    </div>
+  </div>
+  <figure>
+    <div class="live" id="live">
+      <div class="rec">
+        <video id="rec" src="assets/invoice.mp4" poster="assets/invoice.webp" width="1280" height="720" muted loop playsinline preload="metadata" aria-label="Screen recording of someone creating an invoice in a demo app"></video>
+        <div class="bar"><i aria-hidden="true"></i><span id="now">Recording: create an invoice</span><button type="button" id="play">Play</button></div>
+      </div>
+      <div class="written">
+        <h2>Create an invoice in Ledgerline</h2>
+        <ol>
+          <li data-t="2.0" data-c="Clicking the Invoices menu item to access the invoices list"><span class="n">1</span><div><b>Navigate to the Invoices section</b><p>Click the <b>Invoices</b> menu item to view the list of all invoices.</p></div></li>
+          <li data-t="4.1" data-c="Opening the New invoice form to enter details"><span class="n">2</span><div><b>Open the New invoice form</b><p>Click the <b>New invoice</b> button to open the form for entering invoice details.</p></div></li>
+          <li data-t="6.2" data-c="Selecting a customer from the dropdown menu"><span class="n">3</span><div><b>Select a customer</b><p>Click the <b>Choose a customer</b> dropdown, then click <b>Adventure Works</b> to select the customer.</p></div></li>
+          <li data-t="9.6" data-c="Selecting the due date option from the dropdown menu"><span class="n">4</span><div><b>Set the due date</b><p>Click the <b>Choose a due date</b> dropdown, then click <b>Net 30</b> to set the due date.</p></div></li>
+          <li data-t="13.0" data-c="Typing the description into the Description field"><span class="n">5</span><div><b>Enter the description</b><p>Type 'Website redesign, phase one' into the <b>Description</b> field.</p></div></li>
+          <li data-t="16.9" data-c="Typing the amount into the Amount field"><span class="n">6</span><div><b>Enter the amount</b><p>Type '1875.00' into the <b>Amount</b> field.</p></div></li>
+          <li data-t="19.47" data-c="Saving and sending the invoice with a confirmation message"><span class="n">7</span><div><b>Save and send the invoice</b><p>Click the <b>Save and send</b> button. A confirmation message appears.</p></div></li>
+        </ol>
+      </div>
+    </div>
+    <figcaption class="caption">A real recording of a demo app, and the guide Showhow wrote from it. Nobody edited the text.</figcaption>
+  </figure>
+</div>
+
+<section class="film" id="video">
+  <div class="wrap">
+    <div><h2>How it works, in one minute</h2><p>From pressing record to sharing the finished guide.</p></div>
+    <video controls playsinline preload="none" poster="assets/how-it-works.webp" width="1920" height="1080">
+      <source src="assets/how-it-works.mp4" type="video/mp4">
+      <track kind="captions" src="assets/how-it-works.vtt" srclang="en" label="English">
+    </video>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="row">
+      <div><h2>Every step, with the right button circled</h2><p>Showhow works out what you clicked and typed, then writes a title, an instruction and what you should see next. It adds what people need before they start.</p><p>Change any word, reorder steps or swap a screenshot in the browser.</p></div>
+      <div class="shot"><img src="assets/guide.webp" width="1600" height="1000" loading="lazy" alt="A finished guide in Showhow, with the video and an outline on the left and numbered steps on the right"></div>
+    </div>
+    <div class="row flip">
+      <div><h2>A PDF people can print</h2><p>Guides export as PDF, Markdown, a captioned MP4, the original video and subtitles. Or send a link that you can switch off at any time.</p></div>
+      <div class="shot"><img src="assets/pdf.webp" width="1600" height="1000" loading="lazy" alt="Pages of a PDF guide exported from Showhow"></div>
+    </div>
+    <div class="two">
+      <div><h3>Record from the browser</h3><p>Share a screen, one window or part of it, with or without your voice. Nothing to install.</p></div>
+      <div><h3>Or from the desktop app</h3><p>The Windows and macOS app notes your exact clicks and when you type, so guides come out more precise. If something crashes, the recording is kept.</p></div>
+      <div><h3>Use a video you already have</h3><p>Upload a file, or paste a YouTube link to turn a tutorial into written steps.</p></div>
+      <div><h3>Long recordings are fine</h3><p>We test with videos of 45 minutes and more. You get a notification or an email when the guide is ready.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="wash">
+  <div class="wrap">
+    <h2>Your screen shows private things. Keep it at home.</h2>
+    <dl class="facts">
+      <div><dt>Where the AI runs</dt><dd>On your own graphics card, through Ollama. No recording or screenshot is sent to an AI company.</dd></div>
+      <div><dt>Who can see a guide</dt><dd>Only its owner, until they share it. Not even an admin can open it.</dd></div>
+      <div><dt>Telemetry</dt><dd>None. Error reports go to your own admins.</dd></div>
+      <div><dt>Signing in</dt><dd>Built-in accounts, or single sign-on with Authentik, Entra, Google, Keycloak, Okta and other OpenID Connect providers.</dd></div>
+      <div><dt>Backups</dt><dd>Optional copies to your own Google Drive, and warnings well before the disk is full.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="wrap setup">
+    <div>
+      <h2>Set it up on your own server</h2>
+      <ul>
+        <li><b>A graphics card</b> with 6 GB of memory or more</li>
+        <li><b>Docker</b>, on Linux, Windows or a home server</li>
+        <li><b>Ollama</b> for the two AI models</li>
+        <li><b>HTTPS</b>, if people record from other computers</li>
+      </ul>
+      <div class="actions"><a class="btn" href="https://github.com/chartmann1590/showhow/blob/main/docs/deployment.md">Read the setup guide</a><a class="btn quiet" href="https://github.com/chartmann1590/showhow/releases/latest">Desktop apps</a></div>
+    </div>
+    <div class="code">
+      <div class="bar"><span>Terminal</span><button type="button" id="copy">Copy</button></div>
+<pre id="cmd" tabindex="0"><span class="c"># the model that watches, and the one that writes</span>
+ollama pull qwen3-vl:4b-instruct
+ollama pull qwen3:8b
+
+git clone https://github.com/chartmann1590/showhow
+cd showhow
+docker compose up -d --build
+
+<span class="c"># then open http://localhost:8080</span></pre>
+    </div>
+  </div>
+</section>
+
+<section class="wash">
+  <div class="wrap faq">
+    <h2>Good to know</h2>
+    <div>
+      <details><summary>Is it really free?</summary><p>Yes. Showhow is open source under the MIT license, with no paid plan, no user limit and no watermark. You need your own computer or server to run it.</p></details>
+      <details><summary>What hardware do I need?</summary><p>A graphics card with 6 GB of memory or more for the AI models. We develop on a GTX 1660 Ti, a card from 2019. The Showhow server itself is light and can run on a different machine.</p></details>
+      <details><summary>How long does a guide take?</summary><p>Expect about 20 seconds per step on a GTX 1660 Ti, plus about a minute of writing. The invoice recording above took around three minutes. Recordings of an hour or more can take several hours. A newer card is much faster.</p></details>
+      <details><summary>How accurate are the guides?</summary><p>Good, not perfect. Showhow reads typed text and button names from the screen itself, so most steps need no changes. Read a guide through before you share it, and check the screenshots for private details. The desktop app gives the best results because it knows exactly where you clicked.</p></details>
+      <details><summary>Can I use it at work without sending screens to a cloud service?</summary><p>Yes, that is what it is made for. The AI models run on your hardware, guides are visible only to their owner until shared, and there is no telemetry. YouTube import, email and Google Drive backup do use the internet, but only if you use them.</p></details>
+      <details><summary>Which systems does it run on?</summary><p>The server runs in Docker, or directly on Linux. You can record from Chrome, Edge or Firefox on any computer, or with the desktop app for Windows and macOS.</p></details>
+      <details><summary>Why does Windows or macOS warn me about the desktop app?</summary><p>The installers aren't signed with a paid certificate yet, so your system can't name the publisher. The code is public, and the documentation explains how to open the app the first time.</p></details>
+      <details><summary>Can it make a guide from a YouTube tutorial?</summary><p>Yes. Paste the link and Showhow watches and transcribes the video like any recording. Only use videos you own or have permission to use.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="end">
+  <div class="wrap"><h2>Your next recording can be the manual.</h2><div class="actions"><a class="btn" href="https://github.com/chartmann1590/showhow">Get Showhow on GitHub</a></div></div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Showhow by Hartmann Studios. MIT license.</p>
+    <a href="https://github.com/chartmann1590/showhow#documentation">Documentation</a>
+    <a href="https://github.com/chartmann1590/showhow/blob/main/PRIVACY.md">Privacy</a>
+    <a href="https://github.com/chartmann1590/showhow/blob/main/TERMS.md">Terms</a>
+    <a href="https://github.com/chartmann1590/showhow/issues">Report a problem</a>
+    <a href="https://chartmann1590.github.io/">More from the developer</a>
+  </div>
+</footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

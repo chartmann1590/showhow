@@ -853,8 +853,19 @@ NO_VERB = re.compile(r"\s*\*\*[^*]+\*\*\s+"
                      r"((?:button|option|tab|field|icon|menu|link|box|checkbox|label)\s+)?(to|in|on|at)\b", re.I)
 
 
+BOLD_VERB = re.compile(r"\s*\*\*(click|double-click|right-click|select|choose|type|press|open|enter|drag)\*\*\s", re.I)
+
+
 def _whole_sentence(w: dict) -> dict:
-    """The writer sometimes starts with the name of the button and forgets to say what to do with it."""
+    """The writer sometimes starts with the name of the button and forgets to say what to do with it.
+
+    Or it makes the verb bold, and puts the name of the button between quotes.
+    """
+    if found := BOLD_VERB.match(w["instruction"]):
+        rest = w["instruction"][found.end():]
+        if "**" not in rest:
+            rest = re.sub(r'"([^"*]{1,60})"', r"**\1**", rest, count=1)
+        return {**w, "instruction": f"{found[1]} {rest}"}
     found = NO_VERB.match(w["instruction"])
     if not found:
         return w
