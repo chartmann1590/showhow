@@ -168,19 +168,25 @@ def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
     spans = [(max(0.0, a - 0.4), b + 0.6) for a, b in media.typed_spans(m)]
     if m.kind == "change" and not spans and (_keyed(m) or m.extra.get("typed")):
         spans = [(m.before, m.after)]
-    grew, done = [], 0.0
+    grew, places, done = [], [], 0.0
     for start, end in spans:
         start = max(start, done)
         while start < end - 0.2:
             shots = media.grey(video, start, min(end, start + CLOSE), keys.RATE)
             for box, n in keys.typed_areas(shots):
                 grew.append(_read_line(video, shots, n, box, start, tmp))
+                h, w = shots[n].shape
+                places.append([box[0] / w, box[1] / h, (box[2] - box[0]) / w, (box[3] - box[1]) / h])
             done = min(end, start + CLOSE)
             start += CLOSE - 1
     if not spans:
         return
     if m.kind == "change":
         m.extra["grew"] = bool(grew or media.typed_spans(m))
+    if places:
+        x, y, w, h = m.extra["where"] = max(places, key=lambda p: p[2])
+        # Someone can click a window to bring it to the front, and then type somewhere else.
+        m.extra["apart"] = m.x is not None and not (x - 0.05 < m.x < x + w + 0.08 and y - 0.05 < m.y < y + h + 0.05)
     lines: list[str] = []
     for text in filter(None, grew):
         # Someone who pauses and goes on makes the same line longer.
@@ -207,6 +213,8 @@ def _guessed(m: media.Moment) -> bool:
 
 def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None:
     """The part of the screen to enlarge when the keyboard was used, or None when more than some text changed."""
+    if m.extra.get("where") and _by_keyboard(m):
+        return m.extra["where"]
     if not _by_keyboard(m) or m.weight > (0.08 if "fill" in m.extra else 0.06):
         return None
     parts = [p for p in parts if p[1] < 0.9 and p[3] < 0.4]  # not the status bar, nor a column that lit up
@@ -319,9 +327,13 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path, during: Path |
     click = m.x is not None
     spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
     parts = [p for p in (_changed(b, a) if b.size == a.size else []) if p[2] * p[3] < 0.6][:3]
-    if m.extra.get("typed") and not _guessed(m) and (m.kind == "typing" or m.extra.get("keyboard") or not click):
+    if m.extra.get("typed") and not _guessed(m) and (m.kind == "typing" or m.extra.get("keyboard") or not click) and \
+            not m.extra.get("where"):
         parts = [m.extra["typed"]]  # side panels change too while someone types, and only distract
     changed = next((c for c in (*parts[:1], m.box) if c and c[2] * c[3] < 0.6), spot)
+    drop = m.extra.get("to")
+    if drop:
+        changed = [drop[0] - 0.01, drop[1] - 0.01, 0.02, 0.02]
     # One small change right beside the pointer says more than what happens to be under it.
     m.extra["beside"] = bool(click and parts and parts[0][2] * parts[0][3] < 0.02 and sum(p[2] * p[3] for p in parts) < 0.03
                              and parts[0][1] - 0.02 < m.y < parts[0][1] + parts[0][3] + 0.02)
@@ -339,7 +351,7 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path, during: Path |
     d.text((6, 1), "BEFORE (close-up)", (190, 20, 0), font)
     d.text((SHEET_W // 2 + 10, 1), "AFTER (close-up)", (0, 90, 160), font)
     sheet.paste(_closeup(b, spot, (m.x, m.y) if click else None), (0, 24))
-    sheet.paste(_closeup(a, changed, outline=parts), (SHEET_W // 2 + 4, 24))
+    sheet.paste(_closeup(a, changed, drop, parts), (SHEET_W // 2 + 4, 24))
     d.text((6, top + 1), "AFTER (whole screen)", (0, 90, 160), font)
     sheet.paste(full, (0, top + 24))
     sheet.save(dst, quality=92)
@@ -360,7 +372,7 @@ def _typing_sheet(b: Image.Image, a: Image.Image, area: list[float], m: media.Mo
     for i, (label, colour, im) in enumerate(rows):
         y = i * (STRIP_H + 24)
         d.text((6, y + 1), label, colour, font)
-        ring = (m.x, m.y) if im is b and "fill" in m.extra else None
+        ring = (m.x, m.y) if im is b and "fill" in m.extra and not m.extra.get("apart") else None
         sheet.paste(_strip(im, area, ring, fresh if im is a else ()), (0, y + 24))
     y = len(rows) * (STRIP_H + 24)
     d.text((6, y + 1), "AFTER (whole screen)", (0, 90, 160), font)
@@ -389,19 +401,37 @@ def _named(m: media.Moment) -> str:
     return f' Text recognition reads "{m.extra["label"]}" right at that spot.' if m.extra.get("label") else ""
 
 
+def _edge(m: media.Moment) -> str:
+    """Small icons at the edge of the screen say little to the model. What happened next says more."""
+    if m.y > 0.955 and m.weight > 0.08:
+        return (" That is the very bottom of the screen, so most likely the taskbar or the Dock: the user opened or "
+                "switched to the window that is in front in the AFTER pictures. Name its app, and do not mention a menu.")
+    if m.y < 0.02 and m.weight < 0.08:
+        return " That is the title bar of a window. Clicking an empty part of it only brings the window to the front."
+    return ""
+
+
 def _hint(m: media.Moment) -> str:
     if _guessed(m):
         where = ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, so that is probably "
                  "what the user clicked." + _named(m) + _beside(m)) if m.x is not None and not m.extra.get("keyboard") else \
             "the screen changed, and the exact input was not captured, so work it out from the pictures."
         return where + " The user did not type anything: text that is new was opened or shown, so never say to type or enter it."
-    if m.kind == "click":
+    if "to" in m.extra:
+        return ("the user pressed the mouse on what is inside the red circle in the BEFORE close-up, dragged it, and let go "
+                "at the red circle in the AFTER close-up. Say what was dragged and where it was dropped. It may be files "
+                "dropped into another window, an item moved in a list, a range of text or cells that was selected, a slider, "
+                "or a window that was moved."
+                + _named(m))
+    if m.kind == "click" and not m.extra.get("apart"):
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
         then = " Then they typed." if "fill" in m.extra else ""
-        return f"the user {verb} the control inside the red circle in the BEFORE close-up." + _named(m) + _beside(m) + then
+        return (f"the user {verb} the control inside the red circle in the BEFORE close-up." +
+                _named(m) + _beside(m) + _edge(m) + then)
     if m.extra.get("strip"):
-        did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra else
+        did = ("the user clicked inside the red circle and then used the keyboard." if "fill" in m.extra
+               and not m.extra.get("apart") else
                "the user used the keyboard, so do not say they clicked.")
         return (did + " The close-ups show the same place before and after. What is new is outlined in blue. Text that "
                 "is not in the BEFORE close-up was typed: copy it exactly into new_text, and say in the title and instruction "
@@ -432,8 +462,10 @@ def _hint(m: media.Moment) -> str:
 def _how(m: media.Moment) -> str:
     if _guessed(m):
         return "input unknown" if m.x is None or m.extra.get("keyboard") else "probably a click"
+    if "to" in m.extra:
+        return "dragged"
     if m.kind == "click" and "fill" in m.extra:
-        return "clicked, then typed"
+        return "typed text" if m.extra.get("apart") else "clicked, then typed"
     return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
             "typing": "typed text", "shortcut": f"pressed {m.keys}",
             "change": "clicked, then typed" if "fill" in m.extra else "keyboard" if m.extra.get("keyboard") else
@@ -752,7 +784,8 @@ def _only_selects(w: dict, group: list[dict]) -> bool:
     if re.match(r"\W*click\b", w["title"], re.I) and not re.search(r"\bselect|highlight", w["instruction"], re.I):
         return False
     return not any(n["said"] or n.get("new_text", "").strip() or _by_keyboard(p["m"]) or p["m"].weight > 0.3
-                   or p["m"].extra.get("double") or p["m"].extra.get("button") == "right" for n in group for p in _parts(n))
+                   or p["m"].extra.get("double") or "to" in p["m"].extra or p["m"].extra.get("button") == "right"
+                   for n in group for p in _parts(n))
 
 
 def _thing(w: dict) -> str:
@@ -858,7 +891,7 @@ def _join_twins(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[d
 
 def _pointed(m: media.Moment) -> bool:
     """Whether the pointer shows where this happened. While someone types, it may be resting anywhere."""
-    if m.x is None:
+    if m.x is None or m.extra.get("apart"):
         return False
     if m.kind != "change" or not m.extra.get("keyboard"):
         return True
@@ -902,10 +935,11 @@ def _step(w: dict, notes: list[dict]) -> dict:
     if len(notes) > 1 and _from_menu(notes[-2], notes[-1]):
         lead = ms[-1]  # the open menu, with the chosen item marked
     # A small change after a pointer move is usually typing into the field that was clicked.
-    typed = lead.kind == "change" and (lead.extra.get("keyboard") or lead.end - lead.t > 1.2)
+    typed = lead.extra.get("apart") or lead.kind == "change" and (lead.extra.get("keyboard") or lead.end - lead.t > 1.2)
     click = lead.x is not None and not typed
     # After typing, still point at the field that was clicked.
     at = lead if click else clicks[-1] if clicks else None
+    lead.box = lead.extra.get("where") or lead.box
     box = lead.box if not at and lead.box and lead.box[2] * lead.box[3] < 0.35 else None
     return {"id": secrets.token_hex(4), "title": _title(w["title"], notes), "instruction": w["instruction"].strip(),
             "result": w["result"].strip(), "tip": w["tip"].strip(), "caption": (w["caption"] or w["title"]).strip().rstrip("."),

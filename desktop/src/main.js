@@ -241,6 +241,7 @@ function inputHook() {
   try {
     hook = require('uiohook-napi').uIOhook
     hook.on('mousedown', (e) => live?.log.mouse(e))
+    hook.on('mouseup', (e) => live?.log.mouseUp(e))
     hook.on('keydown', (e) => live?.log.key(e))
   } catch (e) { console.error('input tracking is off:', e.message) }
   return hook

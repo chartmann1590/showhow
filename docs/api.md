@@ -43,7 +43,7 @@ A wrong offset returns `409` with the right one in `detail.offset`, so uploads c
 | --- | --- |
 | `duration` | Length in seconds as timed by the recorder |
 | `crop` | `{x, y, w, h}` as fractions of the picture |
-| `events` | `{"type":"click","t":2.3,"x":0.5,"y":0.1}`, `{"type":"typing","t":4,"end":6.5}` or `{"type":"shortcut","t":8,"keys":"Ctrl+S"}`. Positions are fractions of the whole picture, before cropping. |
+| `events` | `{"type":"click","t":2.3,"x":0.5,"y":0.1}` (a drag adds `x2`, `y2` and `end`, where and when it was let go), `{"type":"typing","t":4,"end":6.5}` or `{"type":"shortcut","t":8,"keys":"Ctrl+S"}`. Positions are fractions of the whole picture, before cropping. |
 
 ## Files
 
