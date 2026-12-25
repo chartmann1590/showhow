@@ -192,3 +192,34 @@ def test_the_edge_of_the_screen_is_explained():
     assert "taskbar" in pipeline._hint(media.Moment(1, 2, "click", 0.5, 0.99, weight=0.4))
     assert "title bar" in pipeline._hint(media.Moment(1, 2, "click", 0.3, 0.01, weight=0.01))
     assert "taskbar" not in pipeline._hint(media.Moment(1, 2, "click", 0.5, 0.5, weight=0.4))
+
+
+def test_what_changes_by_itself_is_not_a_step(monkeypatch):
+    show = [media.Moment(t, t + 0.5, "change", weight=0.4) for t in range(20, 50, 10)]
+    monkeypatch.setattr(media, "screen_changes", lambda *a: list(show))
+    clicks = [{"type": "click", "t": 2.0, "x": 0.5, "y": 0.5, "button": "left"},
+              {"type": "click", "t": 5.0, "x": 0.3, "y": 0.01, "button": "left"},  # an empty title bar
+              {"type": "click", "t": 8.0, "x": 0.2, "y": 0.6, "button": "left"}]
+    assert [m.t for m in media.find_moments(None, 60.0, clicks, 100)] == [2.0, 8.0]
+    assert len(media.find_moments(None, 60.0, clicks[:1], 100)) == 4  # one click doesn't prove that it sees them all
+    monkeypatch.setattr(media, "_find_pointers", lambda video, duration, changes, *a: changes)
+    assert len(media.find_moments(None, 60.0, [], 100)) == 3  # without recorded input, the picture is all there is
+
+
+def test_text_the_writer_corrected_is_not_added_again():
+    n = note(1, 3, "Name the slide", keyboard=True, grew=True, certain=["The Finaf Report sad"])
+    w = {"from": [1], "title": "Name the slide", "instruction": "Type 'The Final Report' into the title field.",
+         "result": "", "tip": "", "caption": "x"}
+    step, = pipeline._assemble([w], [n])
+    assert step["instruction"] == w["instruction"]
+    n["m"].extra["certain"] = ["Order lunch for six"]
+    assert "Order lunch for six" in pipeline._assemble([w], [n])[0]["instruction"]
+
+
+def test_the_window_title_names_the_app(tmp_path):
+    im = Image.new("RGB", (1920, 1080), (245, 245, 245))
+    ImageDraw.Draw(im).text((40, 3), "Quarterly plan - Notebook", (30, 30, 30), ImageFont.truetype(FONT.path, 15))
+    im.save(tmp_path / "a.png")
+    assert not ocr.available or "Notebook" in pipeline._window(tmp_path / "a.png")
+    Image.new("RGB", (1920, 1080), (245, 245, 245)).save(tmp_path / "b.png")
+    assert pipeline._window(tmp_path / "b.png") == ""

@@ -282,7 +282,7 @@ def _plain_typing(m: media.Moment, app: str) -> dict:
 
 
 def _look(sheet: Path, m: media.Moment, previous: str, said: str) -> dict:
-    seen = ai.look(sheet, _hint(m) + _was_read(m), previous, said)
+    seen = ai.look(sheet, _hint(m) + _was_read(m) + m.extra.get("window", ""), previous, said)
     if m.extra.get("certain") and _by_keyboard(m):
         return {**seen, "useful": True, "new_text": "; ".join(", ".join(ln) for ln in m.extra["read"])}
     if _guessed(m):
@@ -409,6 +409,18 @@ def _edge(m: media.Moment) -> str:
     if m.y < 0.02 and m.weight < 0.08:
         return " That is the title bar of a window. Clicking an empty part of it only brings the window to the front."
     return ""
+
+
+def _window(picture: Path) -> str:
+    """The title of the window that fills the screen names its app, which small models like to guess."""
+    if not ocr.available:
+        return ""
+    with Image.open(picture) as im:
+        w, h = im.size
+        title, sure = ocr.line(im.convert("RGB"), (round(w * 0.012), 0, round(w * 0.45), max(20, round(h * 0.024))))
+    if sure < 75 or not re.search(r"\w \W \w", title) or len(title) < 6:
+        return ""
+    return f' The title of the window that fills the screen reads "{title[:100]}". Other windows can be in front of it.'
 
 
 def _hint(m: media.Moment) -> str:
@@ -572,6 +584,7 @@ def process(job: dict) -> None:
             sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
             settled = moments[i - 1].after if i else 0.0
             _read_label(m, [before, media.frame(video, settled, tmpdir / "settled.jpg")] if settled < m.before else [before])
+            m.extra["window"] = _window(after)
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
             said = " ".join(s["text"] for s in speech if s["end"] > m.t - 2.5 and s["start"] < min(nxt, m.t + 6))
             try:
@@ -800,7 +813,7 @@ def _skip_browsing(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, lis
         if out:
             old, before = out[-1]
             gap = _parts(group[0])[0]["m"].t - _parts(before[-1])[-1]["m"].end
-            if gap < 12 and before[-1]["app"] == group[0]["app"] and _only_selects(old, before) and \
+            if gap < 12 and _only_selects(old, before) and \
                     _only_selects(w, group) and _thing(old) == _thing(w) != "":
                 out.pop()
         out.append((w, group))
@@ -832,13 +845,21 @@ def _mentions(said: str, text: str) -> bool:
     return all(difflib.get_close_matches(word, near, 1, 0.75) for word in text.lower().split())
 
 
+def _nearly(said: str, text: str) -> bool:
+    """Whether the writer gave this text already, with a letter or a word read differently."""
+    quoted = re.findall(r"[\"“'‘*]{1,3}([^\"”*]{4,200}?)[\"”'’*]{1,3}(?=\W|$)", said)
+    return any(difflib.SequenceMatcher(None, q.lower(), text.lower()).ratio() > 0.72 and
+               re.findall(r"\d+", q) == re.findall(r"\d+", text) for q in quoted)
+
+
 def _with_text(w: dict, notes: list[dict]) -> dict:
     """What was typed is the one thing a reader can't guess, so it must survive the rewriting."""
     said = re.sub(r"[*\s]+", " ", f"{w['title']} {w['instruction']}").lower()
     missing = [t for n in notes for t in n["m"].extra.get("certain", []) if _by_keyboard(n["m"]) and not _mentions(said, t)]
     # Reading the same field twice can give the whole and a piece of it.
     read = [t.lower() for n in notes for t in n["m"].extra.get("certain", [])]
-    missing = [t for t in missing if not any(t.lower() != o and t.lower() in o for o in read)]
+    missing = [t for t in missing if not any(t.lower() != o and t.lower() in o for o in read)
+               and not _nearly(w["instruction"], t)]
     if missing:
         return {**w, "instruction": f"{w['instruction'].strip()} Type {_listed(list(dict.fromkeys(missing)))}."}
     for n in notes:
