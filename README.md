@@ -1,6 +1,7 @@
 <p align="center"><img src="web/public/icon.svg" width="76" alt=""></p>
 <h1 align="center">Showhow</h1>
 <p align="center">Record a task once. Get a step-by-step guide, marked-up screenshots and a captioned video.<br>Everything runs on your own hardware.</p>
+<p align="center"><a href="https://chartmann1590.github.io/showhow/">Website</a> · <a href="https://chartmann1590.github.io/showhow/#video">One-minute video</a> · <a href="#quick-start">Quick start</a></p>
 
 ![A finished guide: video with captions on the left, written steps on the right](docs/images/guide.png)
 
@@ -66,7 +67,7 @@ Open <http://localhost:8080> and create the first account, which becomes the adm
 
 ## Good to know
 
-- **Speed.** On a GTX 1660 Ti, expect about 10 to 15 seconds per step plus about a minute of writing. A newer GPU is much faster.
+- **Speed.** On a GTX 1660 Ti, expect about 20 seconds per step plus about a minute of writing. A newer GPU is much faster.
 - **Check before you share.** The models are good, not perfect. Read the guide through, and look for private details in the screenshots.
 - **Unsigned apps.** The installers aren't signed with paid certificates yet, so Windows and macOS show a warning the first time. [What to do](docs/desktop.md#first-launch).
 
