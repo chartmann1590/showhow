@@ -150,6 +150,8 @@ class Event(BaseModel):
     end: float | None = Field(default=None, ge=0, le=86400)
     x: float | None = None
     y: float | None = None
+    x2: float | None = None  # where a drag ended
+    y2: float | None = None
     button: Literal["left", "right", "middle"] = "left"
     keys: str = Field(default="", max_length=40)
 
@@ -185,6 +187,11 @@ def finish_upload(rec_id: str, body: Finish, user: dict = Depends(current_user))
             if not (0 <= x <= 1 and 0 <= y <= 1):
                 continue
             item.update(x=round(x, 5), y=round(y, 5))
+            if e.x2 is not None and e.y2 is not None and e.end is not None:
+                x, y = ((e.x2 - c.x) / c.w, (e.y2 - c.y) / c.h) if c else (e.x2, e.y2)
+                item.update(x2=round(min(1.0, max(0.0, x)), 5), y2=round(min(1.0, max(0.0, y)), 5))
+            else:
+                item = {k: v for k, v in item.items() if k not in ("x2", "y2")}
         events.append(item)
     db.update(rec_id, crop=c.model_dump() if c else None, events=events, duration=body.duration)
     pipeline.enqueue(rec_id)

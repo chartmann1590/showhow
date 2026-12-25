@@ -379,10 +379,13 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         if t >= duration:
             continue
         if e["type"] == "click":
-            if acts and acts[-1].kind == "click" and t - acts[-1].t < 0.6:
+            if acts and acts[-1].kind == "click" and t - acts[-1].t < 0.6 and "x2" not in e and "to" not in acts[-1].extra:
                 acts[-1].extra["double"] = True
                 continue
             acts.append(Moment(t, t, "click", x=e["x"], y=e["y"], extra={"button": e.get("button", "left")}))
+            if "x2" in e and e.get("end", 0) > t:
+                acts[-1].end = min(duration, e["end"])
+                acts[-1].extra["to"] = (e["x2"], e["y2"])
         elif e["type"] in ("typing", "shortcut"):
             acts.append(Moment(t, min(duration, e.get("end", t)), e["type"], keys=e.get("keys", "")))
     # Changes nobody acted for: page loads, or recordings made without input tracking.
@@ -391,7 +394,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         if cause:
             cause[-1].weight = max(cause[-1].weight, c.weight)
             cause[-1].box = cause[-1].box or c.box
-            cause[-1].end = max(cause[-1].end, min(c.end, cause[-1].t + 4))
+            cause[-1].end = max(cause[-1].end, min(c.end, max(cause[-1].end, cause[-1].t) + 4))
         else:
             alone.append(c)
     acts = sorted(acts + alone, key=lambda a: a.t)
@@ -400,7 +403,7 @@ def find_moments(video: Path, duration: float, events: list[dict], limit: int, o
         nxt = acts[i + 1].t if i + 1 < len(acts) else duration
         last = max(0.0, duration - 0.15)
         a.before = max(0.0, a.t - (0.12 if a.kind == "click" else a.extra.get("rest", 0.35)))
-        settled = a.end + 0.25 if a.kind != "click" else max(a.end, a.t + 0.9)
+        settled = a.end + (0.9 if "to" in a.extra else 0.25) if a.kind != "click" or "to" in a.extra else max(a.end, a.t + 0.9)
         a.after = min(last, max(a.t + 0.2, min(settled, nxt - 0.1)))
     return acts
 
@@ -427,6 +430,8 @@ def _condense(acts: list[Moment], budget: int) -> list[Moment]:
         else:
             out.extra["typed"] = p or q
         out.extra["during"] = b.extra.get("during")  # only how the last part ended matters
+        if "to" in b.extra:
+            out.extra["to"] = b.extra["to"]
         if typed_spans(a) or typed_spans(b):
             out.extra["keys"] = typed_spans(a) + typed_spans(b)
             if a.kind == "click":

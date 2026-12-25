@@ -76,7 +76,11 @@ module.exports = async (t) => {
     await until('new controls', () => { const h = t.windows().hud; return h && !h.isDestroyed() && !h.webContents.isCrashed() && h.isVisible() && h !== hud }); must(!!t.live(), 'crashed controls come back while recording goes on')
     t.windows().recorder.webContents.forcefullyCrashRenderer(); await sent(2, 'a crashed recorder keeps the recording')
     await begin('Disk'); t.live().out.destroy(Object.assign(new Error('no space'), { code: 'ENOSPC' })); await sent(3, 'a write error keeps the recording')
-    await begin('Again'); t.finish(); await sent(4, 'recording works again after all that')
+    await begin('Again')
+    const { uIOhook } = require('uiohook-napi'), watching = uIOhook.listenerCount('mouseup') > 0 // needs permission on a Mac
+    if (process.platform === 'win32' || watching) { uIOhook.emit('mousedown', { x: 200, y: 200, button: 1 }); await sleep(400); uIOhook.emit('mouseup', { x: 500, y: 420, button: 1 }) }
+    t.finish(); await sent(4, 'recording works again after all that')
+    if (process.platform === 'win32' || watching) { const drag = finished[3].events.find((e) => e.x2 !== undefined); must(drag && drag.x2 > drag.x && drag.y2 > drag.y && drag.end > drag.t, 'a drag keeps where it ended') }
     await until('reports', () => problems.length >= 3); must(true, `reports: ${problems.map((p) => p.message).join(' | ')}`)
     must(!JSON.stringify(problems).includes(require('node:os').userInfo().username), 'reports leave out the account name')
     await begin('Killed'); await sleep(6000); log('KILL'); process.kill(process.pid, 'SIGKILL')

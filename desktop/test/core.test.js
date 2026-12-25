@@ -26,6 +26,22 @@ test('clicks outside the recorded area and while paused are ignored', () => {
   const l = log(); l.mouse({ x: 50, y: 25, button: 1 }); l.mouse({ x: -5, y: 0, button: 1 }); l.t = null; l.mouse({ x: 1, y: 1, button: 1 })
   assert.deepEqual(l.events, [{ type: 'click', t: 0, x: 0.5, y: 0.25, button: 'left' }])
 })
+test('a drag keeps where it ended, a shaky click stays a click', () => {
+  const l = log()
+  l.mouse({ x: 10, y: 10, button: 1 }); l.t = 900; l.mouseUp({ x: 60, y: 40, button: 1 })
+  assert.deepEqual(l.events, [{ type: 'click', t: 0, x: 0.1, y: 0.1, button: 'left', x2: 0.6, y2: 0.4, end: 0.9 }])
+  l.mouse({ x: 10, y: 10, button: 1 }); l.mouseUp({ x: 15, y: 12, button: 1 })
+  assert.equal(l.events[1].x2, undefined)
+  l.mouse({ x: 10, y: 10, button: 1 }); l.mouseUp({ x: -50, y: 12, button: 1 }) // let go outside the recorded area
+  assert.equal(l.events[2].x2, undefined)
+  l.mouseUp({ x: 90, y: 90, button: 1 })
+  assert.equal(l.events.length, 3)
+})
+test('keys that do something are named, also right after typing', () => {
+  const l = log()
+  l.key({ keycode: 60 }); l.key({ keycode: 30 }); l.key({ keycode: 3667 }); l.key({ keycode: 1 }); l.t = 5000; l.key({ keycode: 3667 })
+  assert.deepEqual(l.events.map((e) => e.keys || e.type), ['F2', 'typing', 'Escape', 'Delete'])
+})
 test('server addresses', () => {
   assert.equal(serverAddress(' showhow.example.com/r/1 '), 'https://showhow.example.com')
   assert.equal(serverAddress('localhost:8080'), 'http://localhost:8080')

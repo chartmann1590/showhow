@@ -143,10 +143,52 @@ def test_typing_joined_to_a_click_keeps_its_seconds(monkeypatch, tmp_path):
     assert first.kind == "click" and media.typed_spans(first) == [(6, 8), (9, 12)] and not media.typed_spans(second)
     looked = []
     monkeypatch.setattr(media, "grey", lambda video, start, end, rate: looked.append((start, end)) or [screen()] * 12)
-    monkeypatch.setattr(keys, "typed_areas", lambda shots: [((0, 0, 9, 9), 5)])
+    monkeypatch.setattr(keys, "typed_areas", lambda shots: [((700, 440, 800, 460), 5)])
     monkeypatch.setattr(pipeline, "_read_line", lambda *a: "Quarterly sales")
     pipeline._check_typing(tmp_path / "none.mp4", first, tmp_path)
     pipeline._read_typing(tmp_path / "none.mp4", first, tmp_path)
     assert looked == [(5.6, 8.6), (8.6, 12.6)] and first.extra["read"] == [["Quarterly sales"]]
     assert pipeline._how(first) == "clicked, then typed" and "Then they typed" in pipeline._hint(first)
     assert pipeline._by_keyboard(first)
+
+
+def test_a_drag_says_where_it_started_and_ended(tmp_path):
+    events = [{"type": "click", "t": 2.0, "x": 0.7, "y": 0.5, "x2": 0.1, "y2": 0.4, "end": 4.0, "button": "left"},
+              {"type": "click", "t": 9.0, "x": 0.2, "y": 0.2, "button": "left"}]
+    acts = moments_of(events)
+    drag, click = acts
+    assert drag.extra["to"] == (0.1, 0.4) and drag.after > 4.5 and "to" not in click.extra
+    assert pipeline._how(drag) == "dragged" and "let go" in pipeline._hint(drag)
+    before, after = tmp_path / "b.png", tmp_path / "a.png"
+    Image.fromarray(screen((900, 440, NAME))).save(before)
+    Image.fromarray(screen((120, 340, NAME))).save(after)
+    assert pipeline._sheet(before, after, drag, tmp_path / "s.jpg").exists()
+    assert pipeline._step({"title": "Drag it", "instruction": "x", "result": "", "tip": "", "caption": ""},
+                          [{"m": drag, "app": "Files"}])["marker"] == [0.7, 0.5]
+
+
+def moments_of(events):
+    real, media.screen_changes = media.screen_changes, lambda *a: []
+    try:
+        return media.find_moments(None, 60.0, events, 100)
+    finally:
+        media.screen_changes = real
+
+
+def test_typing_far_from_the_click_is_shown_where_it_happened(tmp_path):
+    m = media.Moment(1, 5, "click", 0.27, 0.01, before=1, after=5, weight=0.02,
+                     extra={"fill": True, "keys": [(2, 5)], "where": [0.02, 0.8, 0.1, 0.02], "apart": True, "read": [["Report"]]})
+    before, after = tmp_path / "b.png", tmp_path / "a.png"
+    Image.fromarray(screen()).save(before)
+    Image.fromarray(screen((40, 725, "Report"))).save(after)
+    pipeline._sheet(before, after, m, tmp_path / "s.jpg")
+    assert m.extra["strip"] and "do not say they clicked" in pipeline._hint(m) and pipeline._how(m) == "typed text"
+    words = {"title": "Name it", "instruction": "x", "result": "", "tip": "", "caption": ""}
+    step = pipeline._step(words, [{"m": m, "app": "Files"}])
+    assert step["marker"] is None and step["box"] == [0.02, 0.8, 0.1, 0.02]
+
+
+def test_the_edge_of_the_screen_is_explained():
+    assert "taskbar" in pipeline._hint(media.Moment(1, 2, "click", 0.5, 0.99, weight=0.4))
+    assert "title bar" in pipeline._hint(media.Moment(1, 2, "click", 0.3, 0.01, weight=0.01))
+    assert "taskbar" not in pipeline._hint(media.Moment(1, 2, "click", 0.5, 0.5, weight=0.4))
