@@ -779,7 +779,7 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if n["n"] not in used:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
-    out = [(_honest(w, group), group) for w, group in out]
+    out = [(_whole_sentence(_honest(w, group)), group) for w, group in out]
     return [_step(_with_text(w, group), [p for n in group for p in _parts(n)])
             for w, group in _skip_browsing(_join_twins(_join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))))]
 
@@ -831,6 +831,18 @@ def _honest(w: dict, group: list[dict]) -> dict:
         return w
     note = group[-1]
     return {**w, "title": note["title"], "instruction": note["instruction"], "caption": note["title"], "tip": ""}
+
+
+NO_VERB = re.compile(r"\s*\*\*[^*]+\*\*\s+"
+                     r"((?:button|option|tab|field|icon|menu|link|box|checkbox|label)\s+)?(to|in|on|at)\b", re.I)
+
+
+def _whole_sentence(w: dict) -> dict:
+    """The writer sometimes starts with the name of the button and forgets to say what to do with it."""
+    found = NO_VERB.match(w["instruction"])
+    if not found:
+        return w
+    return {**w, "instruction": f"Click {'the ' if found[1] else ''}{w['instruction'].strip()}"}
 
 
 def _parts(note: dict) -> list[dict]:
