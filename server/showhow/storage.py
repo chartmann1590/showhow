@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db, drive, notify
+from . import db, drive, notify, problems
 from .auth import Limiter, admin_user
 from .config import config
 from .mail import SCRIPT_URL
@@ -482,6 +482,7 @@ def _loop() -> None:
             round_trip()
         except Exception as exc:
             print(f"storage: {type(exc).__name__}: {exc}", flush=True)
+            problems.server_error("Looking after storage failed", exc)
         _wake.wait(600)
         _stop.wait(5)  # several things often finish together
 

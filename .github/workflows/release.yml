@@ -3,7 +3,10 @@ on:
   push: { tags: ["v*"] }
 permissions: { contents: read }
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
   build:
+    needs: tests
     strategy:
       matrix:
         include:
@@ -27,6 +30,21 @@ jobs:
       - name: Check the app bundles are validly signed (ad hoc)
         if: runner.os == 'macOS'
         run: for a in desktop/dist/mac*/Showhow.app; do codesign --verify --deep --strict "$a" && lipo -archs "$a/Contents/MacOS/Showhow"; done
+      - name: Install the finished app and start it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem desktop/dist/*.exe).FullName -ArgumentList '/S' -Wait
+          $env:SHOWHOW_PROFILE = "$env:RUNNER_TEMP/profile"; New-Item -ItemType Directory $env:SHOWHOW_PROFILE | Out-Null
+          Start-Process "$env:LOCALAPPDATA/Programs/showhow-desktop/Showhow.exe" -ArgumentList '--hidden'
+          Start-Sleep 15; Get-Process Showhow; Select-String "started ${env:GITHUB_REF_NAME}".Replace('started v', 'started ') "$env:SHOWHOW_PROFILE/showhow.log" -SimpleMatch -Quiet | ForEach-Object { if (-not $_) { throw 'The app did not start' } }
+      - name: Start the finished app from its disk image (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" desktop/dist/*-arm64.dmg
+          cp -R "$RUNNER_TEMP/dmg/Showhow.app" "$RUNNER_TEMP/" && mkdir "$RUNNER_TEMP/profile"
+          SHOWHOW_PROFILE="$RUNNER_TEMP/profile" "$RUNNER_TEMP/Showhow.app/Contents/MacOS/Showhow" --hidden &
+          sleep 15; kill -0 $! && grep -F "started ${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/profile/showhow.log"; ok=$?; kill $!; exit $ok
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}

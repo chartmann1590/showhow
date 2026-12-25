@@ -26,6 +26,7 @@ Showhow records your screen while you do something: build a slide deck, file an 
 - **Installs as an app** (PWA) with push notifications when a guide is ready.
 - **Emails when a guide is ready**, sent through your own Google account. [No mail server needed](docs/email.md).
 - **Looks after its own storage.** Clears leftovers, warns admins early, and [copies guides to Google Drive](docs/storage.md) through your own account.
+- **Doesn't lose recordings.** They are saved as you go and recovered after a crash. Errors reach your own admins, not us.
 - **Stays private.** No cloud AI, no telemetry. Guides are visible only to their owner, not even to admins.
 
 | Desktop app | PDF export |

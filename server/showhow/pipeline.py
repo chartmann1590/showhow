@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, drive, media, notify, ocr, storage, youtube
+from . import ai, db, drive, media, notify, ocr, problems, storage, youtube
 from .config import config
 from .light import relit
 from .pointer import blobs
@@ -65,6 +65,8 @@ def _loop() -> None:
             known = isinstance(exc, (media.MediaError, ai.AIError, drive.DriveError))
             message = str(exc) if known else "Something went wrong while making this guide. Try again."
             db.update(job["id"], status="failed", error=message)
+            if not known:
+                problems.server_error("Making a guide failed", exc)
             notify.send(job["user_id"], "failed", "Your guide needs attention", f"{job['title']}: {message}", job["id"])
 
 

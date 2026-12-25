@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import __version__, api, auth, db, drive, mail, notify, pipeline, storage
+from . import __version__, api, auth, db, drive, mail, notify, pipeline, problems, storage
 from .config import config
 
 
@@ -27,6 +27,14 @@ app.include_router(api.router)
 app.include_router(notify.router)
 app.include_router(mail.router)
 app.include_router(storage.router)
+app.include_router(problems.router)
+
+
+@app.exception_handler(Exception)
+def unexpected(request: Request, exc: Exception):
+    route = getattr(request.scope.get("route"), "path", "a page")  # the pattern, so no ids end up in a report
+    problems.server_error(f"{request.method} {route} failed", exc)
+    return JSONResponse({"detail": "Something went wrong on the server. Try again."}, 500)
 
 
 @app.exception_handler(drive.DriveError)

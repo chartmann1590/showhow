@@ -15,6 +15,7 @@ from . import db, mail
 from .auth import current_user
 from .config import config
 
+PAGES = {"storage": "/settings#storage", "problem": "/settings#system"}
 router = APIRouter(prefix="/api")
 # The server posts to these addresses, so only real browser push services are allowed.
 PUSH_HOSTS = ("fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com", "push.apple.com")
@@ -40,7 +41,7 @@ def send(user_id: int, kind: str, title: str, body: str, rec_id: str | None = No
                  user_id, rec_id, kind, title, body, time.time())
     db.run("DELETE FROM notifications WHERE created<?", time.time() - 60 * 86400)
     payload = json.dumps({"title": title, "body": body, "tag": rec_id or f"n{cur.lastrowid}",
-                          "url": f"/r/{rec_id}" if rec_id else "/settings#storage" if kind == "storage" else "/"})
+                          "url": f"/r/{rec_id}" if rec_id else PAGES.get(kind, "/")})
     threading.Thread(target=_push, args=(user_id, payload), daemon=True).start()
     threading.Thread(target=mail.notify, args=(user_id, kind, title, body, rec_id), daemon=True).start()
 

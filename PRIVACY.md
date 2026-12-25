@@ -2,7 +2,7 @@
 
 *Last updated: December 24, 2026*
 
-Showhow is self-hosted software. Each installation is run by the person or organization that set it up (the **operator**). The operator decides who can use it and is responsible for the information in it. The people who develop Showhow don't receive any of your information: there is no telemetry, and the software doesn't report back to us.
+Showhow is self-hosted software. Each installation is run by the person or organization that set it up (the **operator**). The operator decides who can use it and is responsible for the information in it. The people who develop Showhow don't receive any of your information: there is no telemetry, and the software doesn't report back to us. Error reports stay on the operator's server unless an admin chooses to post one on GitHub.
 
 ## What is stored
 
@@ -13,6 +13,7 @@ Showhow is self-hosted software. Each installation is run by the person or organ
 | Where and when you click, that you typed, and shortcuts such as Ctrl+S. **Never which keys you type.** Desktop app only. | To find each step |
 | Transcripts, screenshots, captions and finished guides | These are the guides you asked for |
 | Signed-in browsers and devices, with when each was last used | So you can review them and sign them out |
+| Errors in the app: what failed, the version, and your browser or operating system. Names, email addresses and web addresses are removed. | So the operator can fix problems |
 | Notifications, a push address if you turn push on, and whether you want emails | To tell you when a guide is ready |
 
 The server's own log records requests, including IP addresses, for security and troubleshooting. The operator decides how long to keep it.
@@ -44,6 +45,7 @@ Showhow uses one cookie to keep you signed in and, for up to ten minutes, a seco
 
 - Recordings and guides stay until you delete them. Deleting removes the files from the server right away. A copy in Google Drive goes to its trash, usually within minutes, and Google empties that after 30 days.
 - Unfinished uploads are removed after about two days.
+- Error reports are removed after about 90 days, or when an admin clears them.
 - Notifications are removed after about 60 days, and expired sign-ins are cleaned up.
 - **Settings → You → Delete account** removes your account, recordings and guides.
 
