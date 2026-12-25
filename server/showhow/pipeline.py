@@ -160,30 +160,38 @@ def _strip(im: Image.Image, box: list[float], ring: tuple | None = None, outline
     return part.resize((round(part.width * k), round(part.height * k)), Image.LANCZOS)
 
 
-CLOSE = 15.0  # seconds of video looked at closely for typing, to keep memory use small
+CLOSE = 10.0  # seconds of video looked at closely for typing, to keep memory use small
 
 
 def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
-    """Without recorded keys, only text that grew letter by letter counts as typed. Previews and lists show text too."""
-    if m.kind != "change" or not (_keyed(m) or m.extra.get("typed")):
+    """Find text that grew letter by letter, and read it. Without recorded keys, only that counts as typed."""
+    if m.kind != "typing" and not (m.kind == "change" and (_keyed(m) or m.extra.get("typed"))):
         return
-    start = m.before
-    while start < m.after and not m.extra.get("grew"):
+    grew, start = [], m.before
+    while start < m.after - 0.2:
         shots = media.grey(video, start, min(m.after, start + CLOSE), keys.RATE)
-        found = keys.typed_areas(shots)
-        m.extra["grew"] = bool(found)
-        if found and ocr.available:
-            (x0, y0, x1, y1), n = max(found, key=lambda f: f[0][2] - f[0][0])
-            with Image.open(media.frame(video, start + max(0, n - 0.5) / keys.RATE, tmp / "grown.jpg", 2560)) as im:
-                big = im.width / shots[0].shape[1]
-                box = [round(v * big) for v in (x0 - 6, y0 - 4, x1 + 6, y1 + 4)]
-                sharp = ocr.line(im.convert("RGB"), (max(0, box[0]), max(0, box[1]),
-                                                     min(im.width, box[2]), min(im.height, box[3])))
-            small = Image.fromarray(shots[n]).convert("RGB")
-            quick = ocr.line(small, (max(0, x0 - 6), max(0, y0 - 4), min(small.width, x1 + 6), min(small.height, y1 + 4)))
-            # Reading can miss a whole word. The other picture then has more.
-            m.extra["grown"] = quick if not sharp or len(quick.split()) > len(sharp.split()) else sharp
+        for box, n in keys.typed_areas(shots):
+            grew.append(_read_line(video, shots, n, box, start, tmp))
         start += CLOSE - 1
+    if m.kind == "change":
+        m.extra["grew"] = bool(grew)
+    lines: list[str] = []
+    for text in filter(None, grew):
+        # Someone who pauses and goes on makes the same line longer.
+        whole = keys.join(lines[-1], text) if lines else None
+        lines = [*lines[:-1], whole] if whole else [*lines, text]
+    m.extra["grown"] = list(dict.fromkeys(lines))
+
+
+def _read_line(video: Path, shots: list[np.ndarray], n: int, box: tuple[int, int, int, int], start: float, tmp: Path) -> str:
+    x0, y0, x1, y1 = box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4
+    looks = [(Image.fromarray(shots[n]).convert("RGB"), 1.0)]
+    for k in (n, n - keys.RATE // 2):  # half a second apart, so the caret is hidden in one of them
+        if k >= 0:
+            with Image.open(media.frame(video, start + max(0, k - 0.5) / keys.RATE, tmp / "grown.jpg", 2560)) as im:
+                looks.append((im.convert("RGB"), im.width / shots[n].shape[1]))
+    boxes = [tuple(round(v * big) for v in (x0, y0, x1, y1)) for _, big in looks]
+    return ocr.clearest([read(im, b) for (im, _), b in zip(looks, boxes, strict=True) for read in (ocr.line, ocr.around)])
 
 
 def _guessed(m: media.Moment) -> bool:
@@ -208,6 +216,10 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
 def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None,
                  last: media.Moment | None = None) -> None:
     """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
+    if m.extra.get("grown"):
+        m.extra["read"] = [[t] for t in m.extra["grown"]][:12]
+        m.extra["certain"] = [t for t in m.extra["grown"] if len(t) <= 80][:16]
+        return
     if not (ocr.available and (_keyed(m) or m.after - m.before > 1.5)):
         return
     shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
@@ -221,12 +233,13 @@ def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | N
             x, y = m.x * im.width, m.y * im.height
         if word.w < 2.5 * max(word.h, 14) and word.x - 14 < x < word.x + word.w and word.y - 14 < y < word.y + word.h:
             lines = []
-    if m.kind == "change" and not m.extra.get("grew") and (len(lines) != 1 or m.weight > 0.02):
-        lines = []  # a fast typist or a pasted line is possible, but several lines at once are a list or a preview
+    if m.kind == "change" and not m.extra.get("grew"):
+        # A fast typist, a pasted line or numbers in cells are possible, but several lines at once are a list or a preview.
+        words = [e for ln in ocr.entries(lines) for e in ln]
+        if m.weight > 0.02 or len(lines) != 1 and any(not e[:1].isdigit() or len(e) > 12 for e in words):
+            lines = []
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
-    if m.extra.get("grown") and not m.extra["read"]:
-        m.extra["read"], m.extra["certain"] = [[m.extra["grown"]]], [m.extra["grown"]]
 
 
 def _was_read(m: media.Moment) -> str:

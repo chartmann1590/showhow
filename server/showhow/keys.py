@@ -3,6 +3,9 @@
 A page, a menu or a preview shows all its text at once, and a mouse pointer that moves along a line leaves nothing behind.
 This works where the text itself can't be read, such as in a small field with a coloured outline.
 """
+import difflib
+import re
+
 import numpy as np
 
 from .pointer import blobs
@@ -11,11 +14,16 @@ CELL = 4
 RATE = 12  # pictures a second that `typed_areas` needs
 
 
+def _apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """How much two grey pictures differ, without the wrap-around of small numbers."""
+    return np.maximum(a, b) - np.minimum(a, b)
+
+
 def _is_text(part: np.ndarray) -> bool:
     """Letters go from light to dark and back many times. A progress bar or a highlight doesn't."""
     if part.shape[0] < 5 or part.shape[1] < 5 or np.ptp(part) < 50:
         return False
-    dark = part > (part.min() + part.max()) / 2
+    dark = part > (int(part.min()) + int(part.max())) / 2
     turns = np.abs(np.diff(dark.astype(np.int8), axis=1)).sum(1).max()
     return bool(turns >= 2)
 
@@ -28,11 +36,11 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
     if len(shots) < 3:
         return []
     h, w = (n // CELL * CELL for n in shots[0].shape)
-    ims = [s[:h, :w].astype(np.int16) for s in shots]
+    ims = [s[:h, :w] for s in shots]
     tall = max(28, h // 14)
     chains: list[dict] = []
     for n in range(1, len(ims)):
-        diff = np.abs(ims[n] - ims[n - 1]) > 30
+        diff = _apart(ims[n], ims[n - 1]) > 30
         cells = diff.reshape(h // CELL, CELL, w // CELL, CELL).sum((1, 3)) >= 2
         if not cells.any() or cells.mean() > 0.04:
             continue  # nothing, or a page, a menu or a video
@@ -47,7 +55,7 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
                     continue
                 left = ims[n][a[1]:a[3], a[0]:max(a[0] + 4, a[2] - 12)]
                 was = c["now"][a[1]:a[3], a[0]:max(a[0] + 4, a[2] - 12)]
-                if (np.abs(left - was) > 40).mean() > 0.06:
+                if (_apart(left, was) > 40).mean() > 0.06:
                     continue  # what was there is gone again: a pointer
                 c.update(box=(min(x0, a[0]), min(y0, a[1]), x1, max(y1, a[3])), n=n, now=ims[n], steps=c["steps"] + 1)
                 break
@@ -57,7 +65,7 @@ def typed_areas(shots: list[np.ndarray]) -> list[tuple[tuple[int, int, int, int]
     for c in chains:
         x0, y0, x1, y1 = c["box"]
         new, old = c["now"][y0:y1, x0:x1], c["was"][y0:y1, x0:x1]
-        if c["steps"] >= 3 and x1 - x0 >= 2 * (y1 - y0) and _is_text(new) and (np.abs(new - old) > 30).any(0).mean() > 0.4:
+        if c["steps"] >= 3 and x1 - x0 >= 2 * (y1 - y0) and _is_text(new) and (_apart(new, old) > 30).any(0).mean() > 0.4:
             out.append(_whole(ims, c["box"], c["n"]))
     return out
 
@@ -66,7 +74,7 @@ def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tup
     """The first letter can blend in with the caret, and the last ones can come together. Take the line up to its ends."""
     x0, y0, x1, y1 = box
     for k in range(n + 1, min(n + RATE // 2, len(ims))):
-        if (np.abs(ims[k][y0:y1, x0:max(x0 + 4, x1 - 12)] - ims[n][y0:y1, x0:max(x0 + 4, x1 - 12)]) > 40).mean() > 0.02:
+        if (_apart(ims[k][y0:y1, x0:max(x0 + 4, x1 - 12)], ims[n][y0:y1, x0:max(x0 + 4, x1 - 12)]) > 40).mean() > 0.02:
             break  # sent off, or put away
         n = k
     row = ims[n][y0:y1]
@@ -84,3 +92,22 @@ def _whole(ims: list[np.ndarray], box: tuple[int, int, int, int], n: int) -> tup
         return end
 
     return (min(x0, reach(x0 + 2, -1)), y0, max(x1, reach(x1 - 3, 1) + 1), y1), n
+
+
+def join(old: str, new: str) -> str | None:
+    """One text from two looks at the same typing, or None when they are different texts."""
+    a, b = old.split(), new.split()
+    p, q = ([re.sub(r"\W", "", w.lower()) for w in words] for words in (a, b))
+    if "".join(p) in "".join(q):
+        return new
+    if "".join(q) in "".join(p):
+        return old
+    if len(a) == len(b) and re.findall(r"\d+", old) == re.findall(r"\d+", new) and \
+            difflib.SequenceMatcher(None, "".join(p), "".join(q)).ratio() > 0.9:
+        return new  # one letter read differently
+    # The last word was perhaps half typed. What comes before it is the start of the second look.
+    for cut in (0, 1):
+        for n in range(min(len(p) - cut, len(q)), 1, -1):
+            if p[len(p) - cut - n:len(p) - cut] == q[:n]:
+                return " ".join(a[:len(a) - cut - n] + b)
+    return None

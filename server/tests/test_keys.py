@@ -35,8 +35,10 @@ def test_letters_that_appear_one_by_one_are_typing():
 def test_the_typed_line_is_read_in_place():
     im = Image.fromarray(screen((300, 200, NAME))).convert("RGB")
     ImageDraw.Draw(im).rectangle((294, 196, 300 + 260, 230), outline=(40, 90, 200))
-    assert NAME in ocr.line(im, (290, 194, 566, 234))
-    assert ocr.line(im, (800, 500, 1000, 530)) == ""
+    assert NAME in ocr.line(im, (290, 194, 566, 234))[0]
+    assert ocr.line(im, (800, 500, 1000, 530)) == ("", 0.0)
+    looks = [("Send the agendal", 80.0), ("Send the agenda", 95.0), ("Send the", 99.0), ("", 0.0)]
+    assert ocr.clearest(looks) == "Send the agenda"
 
 
 def test_two_letters_between_pictures_and_pauses_are_still_typing():
@@ -74,9 +76,31 @@ def test_a_guess_without_proof_never_becomes_a_typing_step(monkeypatch, tmp_path
 
 
 def test_recorded_keys_need_no_proof(monkeypatch, tmp_path):
-    m = media.Moment(1, 2, "typing", extra={})
-    pipeline._check_typing(tmp_path / "none.mp4", m, tmp_path)  # doesn't even open the video
-    assert pipeline._by_keyboard(m)
+    m = media.Moment(1, 2, "typing", before=1, after=2)
+    monkeypatch.setattr(media, "grey", lambda *a: [screen()] * 12)
+    pipeline._check_typing(tmp_path / "none.mp4", m, tmp_path)
+    assert pipeline._by_keyboard(m) and not pipeline._guessed(m)
+
+
+def test_overlapping_looks_become_one_text():
+    assert keys.join("we should send the report to eve", "the report to everyone on Monday") == \
+        "we should send the report to everyone on Monday"
+    assert keys.join("Quarterly", "Quarterly sales") == "Quarterly sales"
+    assert keys.join("Quarterly sales", "sales") == "Quarterly sales"
+    assert keys.join("example.com/todomy", "example.com/todomvc") == "example.com/todomvc"
+    assert keys.join("Room 12 is free", "Room 13 is free") is None
+    assert keys.join("Send the agenda", "Order lunch for six") is None
+
+
+def test_a_long_line_is_read_once(monkeypatch, tmp_path):
+    m = media.Moment(1, 25, "typing", before=1, after=25)
+    seen = iter(["Quarterly", "Quarterly sales", "Quarterly sales", "Budget"])
+    monkeypatch.setattr(media, "grey", lambda *a: [screen()] * 12)
+    monkeypatch.setattr(keys, "typed_areas", lambda shots: [((0, 0, 9, 9), 5)])
+    monkeypatch.setattr(pipeline, "_read_line", lambda *a: next(seen, "Budget"))
+    pipeline._check_typing(tmp_path / "none.mp4", m, tmp_path)
+    pipeline._read_typing(tmp_path / "none.mp4", m, tmp_path)
+    assert m.extra["read"][0] == ["Quarterly sales"] and len(m.extra["read"]) <= 2
 
 
 def note(n, t, title, said="", app="Files", **extra):
