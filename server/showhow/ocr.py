@@ -320,3 +320,60 @@ def entries(lines: list[list[Word]], sure: float = 0) -> list[list[str]]:
             last = k
         out.append(parts)
     return out
+
+
+def line(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
+    """The one line of text in a small part of the picture and how sure it is, or nothing when it can't be read well.
+
+    Fields have borders and a blinking caret, which look like letters at the edges.
+    """
+    if not available:
+        return "", 0.0
+    box = (max(0, box[0]), max(0, box[1]), min(im.width, box[2]), min(im.height, box[3]))
+    part = ImageOps.grayscale(im.crop(box))
+    if np.median(np.asarray(part)) < 110:
+        part = ImageOps.invert(part)
+    part = ImageOps.autocontrast(part)
+    part = part.resize((part.width * 3, part.height * 3), Image.LANCZOS)
+    part = ImageOps.expand(part, 30, int(np.median(np.asarray(part))))
+    png = io.BytesIO()
+    part.save(png, "PNG")
+    try:
+        out = subprocess.run(["tesseract", "-", "-", "--psm", "7", "tsv"], input=png.getvalue(), capture_output=True,
+                             timeout=60, env={"OMP_THREAD_LIMIT": "1", "PATH": "/usr/local/bin:/usr/bin:/bin"}).stdout
+    except (subprocess.SubprocessError, OSError):
+        return "", 0.0
+    found = []
+    for row in csv.DictReader(io.StringIO(out.decode("utf-8", "replace")), delimiter="\t", quoting=csv.QUOTE_NONE):
+        text = (row.get("text") or "").strip().strip("|[]{}_")
+        if text and float(row["conf"]) > 0:
+            found.append((text, float(row["conf"])))
+    # An arrow or a bullet beside the field, and the caret after the text.
+    while found and not any(c.isalnum() for c in found[0][0]):
+        found.pop(0)
+    if len(found) > 1 and found[0][0] in "vy" and found[1][0][0].isupper():
+        found.pop(0)  # the arrow that folds a group open and shut
+    while len(found) > 1 and (found[-1][0] in "Il1|" or not any(c.isalnum() for c in found[-1][0])) and found[-1][1] < 90:
+        found.pop()
+    if not found or sum(c for _, c in found) / len(found) < 60:
+        return "", 0.0
+    return " ".join(t for t, _ in found), sum(c for _, c in found) / len(found)
+
+
+def around(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[str, float]:
+    """The same line, read together with what is around it. That goes better when a pointer or a caret touches it."""
+    x0, y0, x1, y1 = box
+    found = [k for k in words(im, (max(0, x0 - 40), max(0, y0 - 30), min(im.width, x1 + 40), min(im.height, y1 + 30)))
+             if x0 < k.x + k.w / 2 < x1 and y0 < k.y + k.h / 2 < y1 and any(c.isalnum() for c in k.text)]
+    if not found:
+        return "", 0.0
+    found.sort(key=lambda k: k.x)
+    return " ".join(k.text for k in found), sum(k.sure for k in found) / len(found)
+
+
+def clearest(looks: list[tuple[str, float]]) -> str:
+    """The best of several readings of one line. A reading that lacks a word, or the last letters, is out."""
+    most = max((len(t.split()) for t, _ in looks), default=0)
+    looks = [k for k in looks if k[0] and len(k[0].split()) == most]
+    longest = max((len(t) for t, _ in looks), default=0)
+    return max((k for k in looks if len(k[0]) >= longest - 1), key=lambda k: k[1], default=("", 0.0))[0]

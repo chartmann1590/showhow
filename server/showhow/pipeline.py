@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, db, drive, media, notify, ocr, problems, storage, youtube
+from . import ai, db, drive, keys, media, notify, ocr, problems, storage, youtube
 from .config import config
 from .light import relit
 from .pointer import blobs
@@ -160,6 +160,45 @@ def _strip(im: Image.Image, box: list[float], ring: tuple | None = None, outline
     return part.resize((round(part.width * k), round(part.height * k)), Image.LANCZOS)
 
 
+CLOSE = 10.0  # seconds of video looked at closely for typing, to keep memory use small
+
+
+def _check_typing(video: Path, m: media.Moment, tmp: Path) -> None:
+    """Find text that grew letter by letter, and read it. Without recorded keys, only that counts as typed."""
+    if m.kind != "typing" and not (m.kind == "change" and (_keyed(m) or m.extra.get("typed"))):
+        return
+    grew, start = [], m.before
+    while start < m.after - 0.2:
+        shots = media.grey(video, start, min(m.after, start + CLOSE), keys.RATE)
+        for box, n in keys.typed_areas(shots):
+            grew.append(_read_line(video, shots, n, box, start, tmp))
+        start += CLOSE - 1
+    if m.kind == "change":
+        m.extra["grew"] = bool(grew)
+    lines: list[str] = []
+    for text in filter(None, grew):
+        # Someone who pauses and goes on makes the same line longer.
+        whole = keys.join(lines[-1], text) if lines else None
+        lines = [*lines[:-1], whole] if whole else [*lines, text]
+    m.extra["grown"] = list(dict.fromkeys(lines))
+
+
+def _read_line(video: Path, shots: list[np.ndarray], n: int, box: tuple[int, int, int, int], start: float, tmp: Path) -> str:
+    x0, y0, x1, y1 = box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4
+    looks = [(Image.fromarray(shots[n]).convert("RGB"), 1.0)]
+    for k in (n, n - keys.RATE // 2):  # half a second apart, so the caret is hidden in one of them
+        if k >= 0:
+            with Image.open(media.frame(video, start + max(0, k - 0.5) / keys.RATE, tmp / "grown.jpg", 2560)) as im:
+                looks.append((im.convert("RGB"), im.width / shots[n].shape[1]))
+    boxes = [tuple(round(v * big) for v in (x0, y0, x1, y1)) for _, big in looks]
+    return ocr.clearest([read(im, b) for (im, _), b in zip(looks, boxes, strict=True) for read in (ocr.line, ocr.around)])
+
+
+def _guessed(m: media.Moment) -> bool:
+    """It looked like typing at first, but nothing shows that it was."""
+    return m.extra.get("grew") is False and not m.extra.get("read")
+
+
 def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None:
     """The part of the screen to enlarge when the keyboard was used, or None when more than some text changed."""
     if not _by_keyboard(m) or m.weight > (0.08 if "fill" in m.extra else 0.06):
@@ -177,7 +216,11 @@ def _typed_area(m: media.Moment, parts: list[list[float]]) -> list[float] | None
 def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | None = None,
                  last: media.Moment | None = None) -> None:
     """Read what was typed during a moment. A small vision model notices that something was typed, not all of what."""
-    if not (ocr.available and (_by_keyboard(m) or m.after - m.before > 1.5)):
+    if m.extra.get("grown"):
+        m.extra["read"] = [[t] for t in m.extra["grown"]][:12]
+        m.extra["certain"] = [t for t in m.extra["grown"] if len(t) <= 80][:16]
+        return
+    if not (ocr.available and (_keyed(m) or m.after - m.before > 1.5)):
         return
     shots = media.frames(video, m.before, m.after, ocr.MOST_FRAMES, tmp / "typing")
     later = media.frame(video, then.before, tmp / "typing" / "later.jpg", 2560) if then and then.before > m.after else None
@@ -189,6 +232,11 @@ def _read_typing(video: Path, m: media.Moment, tmp: Path, then: media.Moment | N
         with Image.open(shots[0]) as im:
             x, y = m.x * im.width, m.y * im.height
         if word.w < 2.5 * max(word.h, 14) and word.x - 14 < x < word.x + word.w and word.y - 14 < y < word.y + word.h:
+            lines = []
+    if m.kind == "change" and not m.extra.get("grew"):
+        # A fast typist, a pasted line or numbers in cells are possible, but several lines at once are a list or a preview.
+        words = [e for ln in ocr.entries(lines) for e in ln]
+        if m.weight > 0.02 or len(lines) != 1 and any(not e[:1].isdigit() or len(e) > 12 for e in words):
             lines = []
     m.extra["read"] = ocr.entries(lines)[:12]
     m.extra["certain"] = [e for ln in ocr.entries(lines, 75) for e in ln if len(e) <= 80][:16]
@@ -223,6 +271,10 @@ def _look(sheet: Path, m: media.Moment, previous: str, said: str) -> dict:
     seen = ai.look(sheet, _hint(m) + _was_read(m), previous, said)
     if m.extra.get("certain") and _by_keyboard(m):
         return {**seen, "useful": True, "new_text": "; ".join(", ".join(ln) for ln in m.extra["read"])}
+    if _guessed(m):
+        # The model sees words on the screen and says they were typed. They were only shown.
+        claim = re.match(r"\W*(type|enter|write|input|fill)\b", seen["title"].lower())
+        return {**seen, "new_text": "", "useful": seen["useful"] and not claim, "untrue": bool(claim)}
     if m.extra.get("strip") and not seen.get("new_text", "").strip():
         parts = [sheet.with_name("strip-before.jpg"), sheet.with_name("strip-after.jpg")]
         with Image.open(sheet) as im:
@@ -237,6 +289,11 @@ def _look(sheet: Path, m: media.Moment, previous: str, said: str) -> dict:
 
 
 def _by_keyboard(m: media.Moment) -> bool:
+    return _keyed(m) and not _guessed(m)
+
+
+def _keyed(m: media.Moment) -> bool:
+    """The first impression, from where the pointer was and how the screen changed."""
     return m.kind == "typing" or "fill" in m.extra or \
         m.kind == "change" and bool(m.extra.get("keyboard") or m.extra.get("typed") and m.x is None)
 
@@ -256,7 +313,7 @@ def _sheet(before: Path, after: Path, m: media.Moment, dst: Path, during: Path |
     click = m.x is not None
     spot = [m.x - 0.01, m.y - 0.01, 0.02, 0.02] if click else m.box or [0, 0, 1, 1]
     parts = [p for p in (_changed(b, a) if b.size == a.size else []) if p[2] * p[3] < 0.6][:3]
-    if m.extra.get("typed") and (m.kind == "typing" or m.extra.get("keyboard") or not click):
+    if m.extra.get("typed") and not _guessed(m) and (m.kind == "typing" or m.extra.get("keyboard") or not click):
         parts = [m.extra["typed"]]  # side panels change too while someone types, and only distract
     changed = next((c for c in (*parts[:1], m.box) if c and c[2] * c[3] < 0.6), spot)
     # One small change right beside the pointer says more than what happens to be under it.
@@ -327,6 +384,11 @@ def _named(m: media.Moment) -> str:
 
 
 def _hint(m: media.Moment) -> str:
+    if _guessed(m):
+        where = ("the mouse pointer was at the red circle in the BEFORE close-up when the screen changed, so that is probably "
+                 "what the user clicked." + _named(m) + _beside(m)) if m.x is not None and not m.extra.get("keyboard") else \
+            "the screen changed, and the exact input was not captured, so work it out from the pictures."
+        return where + " The user did not type anything: text that is new was opened or shown, so never say to type or enter it."
     if m.kind == "click":
         verb = "double-clicked" if m.extra.get("double") else \
             "right-clicked" if m.extra.get("button") == "right" else "clicked"
@@ -361,6 +423,8 @@ def _hint(m: media.Moment) -> str:
 
 
 def _how(m: media.Moment) -> str:
+    if _guessed(m):
+        return "input unknown" if m.x is None or m.extra.get("keyboard") else "probably a click"
     return {"click": "double-click" if m.extra.get("double") else f"{m.extra.get('button', 'left')} click",
             "typing": "typed text", "shortcut": f"pressed {m.keys}",
             "change": "clicked, then typed" if "fill" in m.extra else "keyboard" if m.extra.get("keyboard") else
@@ -461,9 +525,10 @@ def process(job: dict) -> None:
                 during = media.frame(video, during, tmpdir / "during.jpg")
             else:
                 during = None
-            sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
+            _check_typing(video, m, tmpdir)
             _read_typing(video, m, tmpdir, moments[i + 1] if i + 1 < len(moments) else None,
                          moments[i - 1] if i else None)
+            sheet = _sheet(before, after, m, tmpdir / "sheet.jpg", during)
             settled = moments[i - 1].after if i else 0.0
             _read_label(m, [before, media.frame(video, settled, tmpdir / "settled.jpg")] if settled < m.before else [before])
             nxt = moments[i + 1].t if i + 1 < len(moments) else info["duration"]
@@ -480,6 +545,8 @@ def process(job: dict) -> None:
                 continue  # one unreadable moment must not cost the whole guide
             if not (seen["title"].strip() and seen["instruction"].strip()):
                 continue  # nothing to say about it, and an empty note tempts the writer to invent one
+            if seen.get("untrue"):
+                continue
             if len(moments) > 1 and _ignorable(m, seen["useful"], said, seen.get("new_text", "")):
                 continue
             notes.append({**seen, "n": len(notes) + 1, "how": _how(m), "said": said, "m": m})
@@ -656,8 +723,57 @@ def _assemble(written: list[dict], notes: list[dict]) -> list[dict]:
         if n["n"] not in used:
             out.append(({"title": n["title"], "instruction": n["instruction"], "result": "", "tip": "",
                          "caption": n["title"]}, [n]))
+    out = [(_honest(w, group), group) for w, group in out]
     return [_step(_with_text(w, group), [p for n in group for p in _parts(n)])
-            for w, group in _join_twins(_join_menus(sorted(out, key=lambda s: s[1][0]["m"].t)))]
+            for w, group in _skip_browsing(_join_twins(_join_menus(sorted(out, key=lambda s: s[1][0]["m"].t))))]
+
+
+SELECTING = re.compile(r"\W*(select|highlight|pick|hover|point|preview|view|click)\b", re.I)
+TYPING = re.compile(r"\W*(type|enter|input|write|fill in|add the (word|text))\b", re.I)
+
+
+THINGS = re.compile(r"\b(slide|file|folder|image|picture|photo|song|video|document|message|email|thumbnail|item|track)s?\b", re.I)
+
+
+def _only_selects(w: dict, group: list[dict]) -> bool:
+    """Choosing one of many things, with nothing done to it yet."""
+    if not SELECTING.match(w["title"]) or \
+            re.search(r"\b(multiple|several|all|both|menu|tab|button|box|open)\b", w["title"], re.I):
+        return False
+    if re.match(r"\W*click\b", w["title"], re.I) and not re.search(r"\bselect|highlight", w["instruction"], re.I):
+        return False
+    return not any(n["said"] or n.get("new_text", "").strip() or _by_keyboard(p["m"]) or p["m"].weight > 0.3
+                   or p["m"].extra.get("double") or p["m"].extra.get("button") == "right" for n in group for p in _parts(n))
+
+
+def _thing(w: dict) -> str:
+    """What was chosen: the last such word, as in "Select the 'Photo ideas' folder"."""
+    return ([m.group(1).lower() for m in THINGS.finditer(w["title"])] or [""])[-1]
+
+
+def _skip_browsing(steps: list[tuple[dict, list[dict]]]) -> list[tuple[dict, list[dict]]]:
+    """People click through a list until they find the right one. Only the last choice, the one they go on with, matters."""
+    out: list[tuple[dict, list[dict]]] = []
+    for w, group in steps:
+        if out:
+            old, before = out[-1]
+            gap = _parts(group[0])[0]["m"].t - _parts(before[-1])[-1]["m"].end
+            if gap < 12 and before[-1]["app"] == group[0]["app"] and _only_selects(old, before) and \
+                    _only_selects(w, group) and _thing(old) == _thing(w) != "":
+                out.pop()
+        out.append((w, group))
+    return out
+
+
+def _honest(w: dict, group: list[dict]) -> dict:
+    """The writer may only say "type" when something was typed, or when the user said so."""
+    if not (TYPING.match(w["title"]) or re.search(r"\btype \W*[\w\"'*]", w["instruction"], re.I)):
+        return w
+    if any(_by_keyboard(p["m"]) or p["m"].kind in ("typing", "shortcut") for n in group for p in _parts(n)) or \
+            re.search(r"\b(typ|enter|writ|fill)", " ".join(n["said"] for n in group), re.I):
+        return w
+    note = group[-1]
+    return {**w, "title": note["title"], "instruction": note["instruction"], "caption": note["title"], "tip": ""}
 
 
 def _parts(note: dict) -> list[dict]:

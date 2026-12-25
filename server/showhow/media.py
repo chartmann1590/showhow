@@ -172,6 +172,16 @@ def frames(video: Path, start: float, end: float, most: int, folder: Path) -> li
     return [frame(video, start, folder / "first.jpg", 2560), *between, frame(video, end, folder / "last.jpg", 2560)]
 
 
+def grey(video: Path, start: float, end: float, rate: int, width: int = 1440) -> list[np.ndarray]:
+    """Every picture between two times, in grey. For a closer look at a few seconds."""
+    info = probe(video, "mov")
+    height = round(width * info["height"] / info["width"] / 2) * 2
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, start):.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                          "-vf", f"fps={rate},scale={width}:{height},format=gray", "-f", "rawvideo", "pipe:1"],
+                         capture_output=True, stdin=subprocess.DEVNULL, timeout=300).stdout
+    return list(np.frombuffer(raw[:len(raw) // (width * height) * width * height], np.uint8).reshape(-1, height, width))
+
+
 # -------------------------------------------------------------- finding moments
 @dataclass
 class Moment:

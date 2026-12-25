@@ -22,13 +22,13 @@ class BadAnswer(AIError):
     """The model is up, but can't answer this one."""
 
 
-RELEASE_EVERY = 10
+RELEASE_EVERY = 5
 _asked = itertools.count(1)
 
 
 def _chat(model: str, messages: list[dict], schema: dict, ctx: int, predict: int, tries: int = 4) -> dict:
     # Ollama's engine keeps a copy of every past prompt in system memory, over 200 MB for each picture, until a small
-    # machine runs out and kills it. Letting the model go now and then frees that, for a few seconds of loading.
+    # machine runs out and hangs. Letting the model go now and then frees that, for a few seconds of loading.
     release = next(_asked) % RELEASE_EVERY == 0
     body = {"model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": 0 if release else KEEP_ALIVE,
             "options": {"temperature": 0.1, "num_ctx": ctx, "num_predict": predict}}

@@ -1,0 +1,136 @@
+"""Only text that grows letter by letter counts as typed."""
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from showhow import keys, media, ocr, pipeline
+
+FONT = ImageFont.truetype(str(media.FONTS / "Onest-SemiBold.ttf"), 20)
+
+
+def screen(*lines, pointer=None, bar=0):
+    im = Image.new("L", (1440, 900), 245)
+    d = ImageDraw.Draw(im)
+    for x, y, text in lines:
+        d.text((x, y), text, 20, FONT)
+    if pointer:
+        x, y = pointer
+        d.polygon([(x, y), (x, y + 18), (x + 12, y + 12)], 0)
+    if bar:
+        d.rectangle((300, 600, 300 + bar, 616), 60)
+    return np.asarray(im)
+
+
+NAME = "Quarterly sales report"
+
+
+def test_letters_that_appear_one_by_one_are_typing():
+    shots = [screen((300, 200, NAME[:n])) for n in range(len(NAME) + 1)]
+    ((x0, y0, x1, y1), n), = keys.typed_areas(shots)
+    assert n >= len(shots) - 2
+    assert x0 < 320 and x1 > 480 and y0 < 215 < y1
+
+
+@pytest.mark.skipif(not ocr.available, reason="needs Tesseract")
+def test_the_typed_line_is_read_in_place():
+    im = Image.fromarray(screen((300, 200, NAME))).convert("RGB")
+    ImageDraw.Draw(im).rectangle((294, 196, 300 + 260, 230), outline=(40, 90, 200))
+    assert NAME in ocr.line(im, (290, 194, 566, 234))[0]
+    assert ocr.line(im, (800, 500, 1000, 530)) == ("", 0.0)
+    looks = [("Send the agendal", 80.0), ("Send the agenda", 95.0), ("Send the", 99.0), ("", 0.0)]
+    assert ocr.clearest(looks) == "Send the agenda"
+
+
+def test_two_letters_between_pictures_and_pauses_are_still_typing():
+    shots = [screen((300, 200, NAME[:n // 3 * 3])) for n in range(len(NAME) + 1)]
+    assert keys.typed_areas(shots)
+
+
+def test_text_that_is_shown_at_once_is_not_typing():
+    empty = screen()
+    assert keys.typed_areas([empty, empty, screen((300, 200, NAME)), screen((300, 200, NAME))]) == []
+    folders = [(300, 200 + 30 * i, f"{i} {NAME}") for i in range(3)]
+    assert keys.typed_areas([empty, *(screen(*folders[:n]) for n in range(1, 4)), screen(*folders)]) == []
+
+
+def test_a_pointer_moving_along_a_line_is_not_typing():
+    assert keys.typed_areas([screen((300, 200, NAME), pointer=(280 + 14 * n, 205)) for n in range(16)]) == []
+    assert keys.typed_areas([screen(pointer=(280 + 14 * n, 205)) for n in range(16)]) == []
+
+
+def test_a_progress_bar_is_not_typing():
+    assert keys.typed_areas([screen(bar=12 * n) for n in range(20)]) == []
+
+
+def test_a_guess_without_proof_never_becomes_a_typing_step(monkeypatch, tmp_path):
+    shown = {"app": "Files", "control": "", "what_changed": "Folders appeared.", "new_text": "Quarterly sales",
+             "title": "Type Quarterly sales", "instruction": "Type **Quarterly sales**.", "useful": True}
+    monkeypatch.setattr(pipeline.ai, "look", lambda *a: dict(shown))
+    m = media.Moment(1, 2, "change", 0.5, 0.5, weight=0.01, extra={"keyboard": True, "grew": False})
+    seen = pipeline._look(tmp_path / "x.jpg", m, "", "")
+    assert seen["untrue"] and not seen["new_text"] and "typed" not in pipeline._how(m)
+    assert "did not type" in pipeline._hint(m)
+
+    m.extra["grew"] = True
+    assert pipeline._look(tmp_path / "x.jpg", m, "", "")["new_text"] == "Quarterly sales"
+
+
+def test_recorded_keys_need_no_proof(monkeypatch, tmp_path):
+    m = media.Moment(1, 2, "typing", before=1, after=2)
+    monkeypatch.setattr(media, "grey", lambda *a: [screen()] * 12)
+    pipeline._check_typing(tmp_path / "none.mp4", m, tmp_path)
+    assert pipeline._by_keyboard(m) and not pipeline._guessed(m)
+
+
+def test_overlapping_looks_become_one_text():
+    assert keys.join("we should send the report to eve", "the report to everyone on Monday") == \
+        "we should send the report to everyone on Monday"
+    assert keys.join("Quarterly", "Quarterly sales") == "Quarterly sales"
+    assert keys.join("Quarterly sales", "sales") == "Quarterly sales"
+    assert keys.join("example.com/todomy", "example.com/todomvc") == "example.com/todomvc"
+    assert keys.join("Room 12 is free", "Room 13 is free") is None
+    assert keys.join("Send the agenda", "Order lunch for six") is None
+
+
+def test_a_long_line_is_read_once(monkeypatch, tmp_path):
+    m = media.Moment(1, 25, "typing", before=1, after=25)
+    seen = iter(["Quarterly", "Quarterly sales", "Quarterly sales", "Budget"])
+    monkeypatch.setattr(media, "grey", lambda *a: [screen()] * 12)
+    monkeypatch.setattr(keys, "typed_areas", lambda shots: [((0, 0, 9, 9), 5)])
+    monkeypatch.setattr(pipeline, "_read_line", lambda *a: next(seen, "Budget"))
+    pipeline._check_typing(tmp_path / "none.mp4", m, tmp_path)
+    pipeline._read_typing(tmp_path / "none.mp4", m, tmp_path)
+    assert m.extra["read"][0] == ["Quarterly sales"] and len(m.extra["read"]) <= 2
+
+
+def note(n, t, title, said="", app="Files", **extra):
+    m = media.Moment(t, t + 0.5, "change", 0.5, 0.5, weight=0.01, before=t - 0.2, after=t + 0.7, extra=extra)
+    return {"n": n, "m": m, "how": "probably a click", "said": said, "app": app, "control": title, "useful": True,
+            "what_changed": "It lit up.", "new_text": "", "title": title, "instruction": f"{title} in the list."}
+
+
+def titles(*notes, written=()):
+    return [s["title"] for s in pipeline._assemble(list(written), list(notes))]
+
+
+def test_clicking_through_a_list_keeps_only_the_last_choice():
+    a, b, c = (note(i, 3 * i, f"Select the {x} slide") for i, x in enumerate(("Budget", "Staff", "Summary"), 1))
+    done = note(4, 12, "Open the View menu")
+    assert titles(a, b, c, done) == ["Select the Summary slide", "Open the View menu"]
+
+
+def test_choices_that_matter_are_kept():
+    talked = note(1, 3, "Select the Budget slide", said="First we pick the budget slide")
+    assert len(titles(talked, note(2, 6, "Select the Summary slide"))) == 2
+    assert len(titles(note(1, 3, "Click Save"), note(2, 6, "Click Close"))) == 2
+    assert len(titles(note(1, 3, "Select the Budget slide"), note(2, 40, "Select the Summary slide"))) == 2
+    assert len(titles(note(1, 3, "Select the Arial font"), note(2, 6, "Select the size 24"))) == 2
+    assert len(titles(note(1, 3, "Select the Archive folder"), note(2, 6, "Select the Summary file"))) == 2
+
+
+def test_the_writer_cannot_make_up_typing():
+    made_up = {"from": [1], "title": "Enter the name", "instruction": "Type **Summary**.",
+               "result": "", "tip": "", "caption": "x"}
+    assert titles(note(1, 3, "Open the Summary folder"), written=[made_up]) == ["Open the Summary folder"]
+    assert titles(note(1, 3, "Fill the box", keyboard=True, grew=True), written=[made_up]) == ["Enter the name"]
+    assert titles(note(1, 3, "Fill the box", said="and type Summary here"), written=[made_up]) == ["Enter the name"]
