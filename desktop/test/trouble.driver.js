@@ -48,8 +48,8 @@ module.exports = async (t) => {
     fs.writeFileSync(path.join(out, 'afar.png'), s.thumbnail.crop({ x: Math.round(b.x * d.size.width), y: Math.round(b.y * d.size.height), width: Math.round(b.w * d.size.width), height: Math.round(b.h * d.size.height) }).toPNG())
     return lens.webContents.executeJavaScript(`(async () => { const i = new Image(); i.src = ${JSON.stringify(s.thumbnail.toDataURL())}; await i.decode(); return (${LOOK})(i, i.width, i.height, ${JSON.stringify(b)}) })()`)
   }
-  /** The same spot in the finished video, two seconds in. */
-  const inVideo = (video, b) => lens.webContents.executeJavaScript(`(async () => { const v = document.createElement('video'); v.muted = true; v.src = 'data:video/webm;base64,${video.toString('base64')}'; await new Promise((r, no) => { v.onloadeddata = r; v.onerror = () => no(new Error('unreadable video')) }); await new Promise((r) => { v.onseeked = r; v.currentTime = 2 }); return { size: v.videoWidth + 'x' + v.videoHeight, ...(${LOOK})(v, v.videoWidth, v.videoHeight, ${JSON.stringify(b)}) } })()`)
+  /** The same spot in the finished video, `at` seconds in. */
+  const inVideo = (video, b, at = 2) => lens.webContents.executeJavaScript(`(async () => { const v = document.createElement('video'); v.muted = true; v.src = 'data:video/webm;base64,${video.toString('base64')}'; await new Promise((r, no) => { v.onloadeddata = r; v.onerror = () => no(new Error('unreadable video')) }); await new Promise((r) => { v.onseeked = r; v.currentTime = ${at} }); return { size: v.videoWidth + 'x' + v.videoHeight, ...(${LOOK})(v, v.videoWidth, v.videoHeight, ${JSON.stringify(b)}) } })()`)
   try {
     await sleep(1500)
     if (process.env.SCENE === 'after') {
@@ -97,16 +97,21 @@ module.exports = async (t) => {
     await page("document.getElementById('now-pause').click()"); await until('paused', () => t.live().pausedAt); await page("document.getElementById('now-pause').click()"); await until('resumed', () => !t.live().pausedAt)
     await page("document.getElementById('now-finish').click()"); big.destroy(); await sent(2, 'finished from the main window')
 
+    await page("app.settings({ remote: true })"); await begin('Dragged'); { const h = t.windows().hud, b = h.getBounds(); h.setBounds({ ...b, y: b.y - 200 }); await sleep(300); h.webContents.forcefullyCrashRenderer(); await until('new controls', () => { const n = t.windows().hud; return n && n !== h && !n.isDestroyed() && n.isVisible() }) }
+    await sleep(4000); const back = spot().b; must((await seenFromAfar()).orange > 0.08, 'controls that crashed come back for remote viewers'); const length = (Date.now() - t.live().startedAt) / 1000 - 1; t.finish(); await sent(3, 'recorded with new controls')
+    const after = await inVideo(finished[2].video, back, length); must(after.orange < 0.01 && after.dark > 0.6, `and the new ones are covered too (${JSON.stringify(after)})`)
+    await page("app.settings({ remote: false })")
+
     await begin('Controls crash'); t.windows().hud.webContents.forcefullyCrashRenderer()
     await until('new controls', () => { const h = t.windows().hud; return h && !h.isDestroyed() && !h.webContents.isCrashed() && h.isVisible() && h !== hud }); must(!!t.live(), 'crashed controls come back while recording goes on')
-    t.windows().recorder.webContents.forcefullyCrashRenderer(); await sent(3, 'a crashed recorder keeps the recording')
-    await begin('Disk'); t.live().out.destroy(Object.assign(new Error('no space'), { code: 'ENOSPC' })); await sent(4, 'a write error keeps the recording')
+    t.windows().recorder.webContents.forcefullyCrashRenderer(); await sent(4, 'a crashed recorder keeps the recording')
+    await begin('Disk'); t.live().out.destroy(Object.assign(new Error('no space'), { code: 'ENOSPC' })); await sent(5, 'a write error keeps the recording')
     await begin('Again')
     const { uIOhook } = require('uiohook-napi'), watching = uIOhook.listenerCount('mouseup') > 0 // needs permission on a Mac
     if (process.platform === 'win32' || watching) { uIOhook.emit('mousedown', { x: 200, y: 200, button: 1 }); await sleep(400); uIOhook.emit('mouseup', { x: 500, y: 420, button: 1 }) }
-    t.finish(); await sent(5, 'recording works again after all that')
-    if (process.platform === 'win32' || watching) { const drag = finished[4].events.find((e) => e.x2 !== undefined); must(drag && drag.x2 > drag.x && drag.y2 > drag.y && drag.end > drag.t, 'a drag keeps where it ended') }
-    await until('reports', () => problems.length >= 3); must(true, `reports: ${problems.map((p) => p.message).join(' | ')}`)
+    t.finish(); await sent(6, 'recording works again after all that')
+    if (process.platform === 'win32' || watching) { const drag = finished[5].events.find((e) => e.x2 !== undefined); must(drag && drag.x2 > drag.x && drag.y2 > drag.y && drag.end > drag.t, 'a drag keeps where it ended') }
+    await until('reports', () => problems.length >= 4); must(true, `reports: ${problems.map((p) => p.message).join(' | ')}`)
     must(!JSON.stringify(problems).includes(require('node:os').userInfo().username), 'reports leave out the account name')
     await begin('Killed'); await sleep(6000); log('KILL'); process.kill(process.pid, 'SIGKILL')
   } catch (e) { log('FAIL', e.stack); app.exit(1) }

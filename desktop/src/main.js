@@ -336,6 +336,7 @@ async function showHud(d) {
   hud.on('page-title-updated', (e) => e.preventDefault())
   hud.on('focus', () => bringInFront(mine))
   hud.on('move', sendCover)
+  sendCover() // these may be new controls after a crash, somewhere else than the old ones
   await hud.loadFile(ui('hud.html'))
   if (hud !== mine || mine.isDestroyed()) return
   hud.showInactive()
