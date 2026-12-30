@@ -4,8 +4,8 @@
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
-const { app, shell, BrowserWindow } = require('electron')
-const { bringInFront } = require('../src/windowrect')
+const { app, shell, screen, desktopCapturer, BrowserWindow } = require('electron')
+const { bringInFront, viewedRemotely } = require('../src/windowrect')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const out = process.env.SHOWHOW_TEST
 const log = (...a) => fs.appendFileSync(path.join(out, 'result.txt'), `${a.join(' ')}\n`)
@@ -27,7 +27,7 @@ module.exports = async (t) => {
     if (u.pathname === '/api/recordings' && q.method === 'POST') { const n = String(Object.keys(got).length + 1).padStart(16, '0'); got[n] = []; return say({ id: n }) }
     if (u.pathname === '/api/recordings') return say([])
     if (u.pathname.endsWith('/upload')) { if (q.method === 'PUT') got[id].push(body); return say({ offset: Buffer.concat(got[id]).length, status: 'uploading' }) }
-    if (u.pathname.endsWith('/finish')) { finished.push({ size: Buffer.concat(got[id]).length, ...JSON.parse(body) }); return say({ ok: true }) }
+    if (u.pathname.endsWith('/finish')) { finished.push({ size: Buffer.concat(got[id]).length, video: Buffer.concat(got[id]), ...JSON.parse(body) }); return say({ ok: true }) }
     say({ ok: true })
   }).listen(0, '127.0.0.1')
   await new Promise((r) => server.once('listening', r))
@@ -36,6 +36,20 @@ module.exports = async (t) => {
   const shot = async (name) => { t.publish(); await sleep(500); fs.writeFileSync(path.join(out, `${name}.png`), (await home().webContents.capturePage()).toPNG()) }
   const begin = async (title) => { const s = (await t.sources()).find((x) => x.kind === 'screen'); await t.record({ sourceId: s.id, title, mic: false }); await until('recording', () => t.live()?.phase === 'live'); await until('video', () => t.live()?.bytes > 60000) }
   const sent = async (n, what) => { await until(what, () => finished.length === n); must(finished[n - 1].size > 50000 && finished[n - 1].duration > 0, `${what}: ${finished[n - 1].size >> 10} KB, ${finished[n - 1].duration.toFixed(1)} s`) }
+  /** Which parts of a picture have the orange of the Finish button and the dark of the bar, where the bar is. */
+  const LOOK = `(src, w, h, b) => { const c = new OffscreenCanvas(w, h), x = c.getContext('2d'); x.drawImage(src, 0, 0, w, h); const d = x.getImageData(b.x * w, b.y * h, b.w * w, b.h * h).data; let orange = 0, dark = 0, light = 0; if (!d.some((v, i) => i % 4 === 3 && v)) return null; for (let i = 0; i < d.length; i += 4) light += d[i] + d[i + 1] + d[i + 2]; for (let i = 0; i < d.length; i += 4) { if (d[i] > 170 && d[i + 1] < 110 && d[i + 2] < 70) orange++; if (Math.abs(d[i] - 18) < 14 && Math.abs(d[i + 1] - 23) < 14 && Math.abs(d[i + 2] - 31) < 14) dark++ } return { orange: orange / (d.length / 4), dark: dark / (d.length / 4), light: Math.round(light / (d.length / 4) / 3) } }`
+  const lens = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } })
+  await lens.loadURL('about:blank')
+  const spot = () => { const b = t.windows().hud.getBounds(), d = screen.getAllDisplays().find((q) => q.id === t.live().display); return { b: { x: (b.x - d.bounds.x) / d.bounds.width, y: (b.y - d.bounds.y) / d.bounds.height, w: b.width / d.bounds.width, h: b.height / d.bounds.height }, d } }
+  /** What a remote control app would send to the other computer: a capture of the screen. */
+  const seenFromAfar = async () => {
+    const { b, d } = spot(), all = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: d.size.width, height: d.size.height } })
+    const s = all.find((q) => q.display_id === String(d.id)) || all[0]
+    fs.writeFileSync(path.join(out, 'afar.png'), s.thumbnail.crop({ x: Math.round(b.x * d.size.width), y: Math.round(b.y * d.size.height), width: Math.round(b.w * d.size.width), height: Math.round(b.h * d.size.height) }).toPNG())
+    return lens.webContents.executeJavaScript(`(async () => { const i = new Image(); i.src = ${JSON.stringify(s.thumbnail.toDataURL())}; await i.decode(); return (${LOOK})(i, i.width, i.height, ${JSON.stringify(b)}) })()`)
+  }
+  /** The same spot in the finished video, `at` seconds in. */
+  const inVideo = (video, b, at = 2) => lens.webContents.executeJavaScript(`(async () => { const v = document.createElement('video'); v.muted = true; v.src = 'data:video/webm;base64,${video.toString('base64')}'; await new Promise((r, no) => { v.onloadeddata = r; v.onerror = () => no(new Error('unreadable video')) }); await new Promise((r) => { v.onseeked = r; v.currentTime = ${at} }); for (let i = 0; i < 50; i++) { const seen = (${LOOK})(v, v.videoWidth, v.videoHeight, ${JSON.stringify(b)}); if (seen) return { size: v.videoWidth + 'x' + v.videoHeight, tries: i, ...seen }; await new Promise((r) => setTimeout(r, 100)) } throw new Error('the video never showed a picture') })()`)
   try {
     await sleep(1500)
     if (process.env.SCENE === 'after') {
@@ -59,7 +73,18 @@ module.exports = async (t) => {
     await page("app.checkUpdate()"); await sleep(300); await page('check()'); await sleep(500)
     must(await page("document.getElementById('about-state').textContent") === 'You have the latest version.', 'Check for updates says when it is current'); await page("document.getElementById('about').close()")
 
+    // Someone controls this computer from another one
+    await page("app.settings({ remote: true })"); await begin('From afar'); await sleep(2500)
+    const where = spot().b, afar = await seenFromAfar()
+    must(afar.orange > 0.08, `the controls can be seen from another computer (${JSON.stringify(afar)})`)
+    t.finish(); await sent(1, 'recorded from another computer')
+    const kept = await inVideo(finished[0].video, where)
+    must(kept.orange < 0.01 && kept.dark > 0.6, `and they are covered in the video (${JSON.stringify(kept)})`)
+    await page("app.settings({ remote: false })")
+
     await begin('Normal')
+    if (process.platform === 'win32' && !(await viewedRemotely())) { const now = await seenFromAfar(); must(now.orange < 0.01, `otherwise the controls stay out of captures (${JSON.stringify(now)})`) } else log('note', 'someone is connected, or not Windows: hidden controls not checked')
+    await page("app.settings({ remote: true })"); await until('visible again', async () => (await seenFromAfar()).orange > 0.08); must(true, 'controls appear when someone connects during a recording'); await page("app.settings({ remote: false })")
     const hud = t.windows().hud
     must(bringInFront(hud) === false, 'controls start in front')
     const big = new BrowserWindow({ width: 700, height: 500, show: true, title: 'Another app' }); big.maximize(); big.focus(); await sleep(500)
@@ -70,18 +95,23 @@ module.exports = async (t) => {
     let said = ''; await t.record({ sourceId: 'x' }).catch((e) => { said = e.message }); must(/already running/.test(said), 'starting twice is explained')
     must(await page("!document.getElementById('now').hidden && document.getElementById('setup').hidden"), 'the main window shows the running recording'); await shot('recording')
     await page("document.getElementById('now-pause').click()"); await until('paused', () => t.live().pausedAt); await page("document.getElementById('now-pause').click()"); await until('resumed', () => !t.live().pausedAt)
-    await page("document.getElementById('now-finish').click()"); big.destroy(); await sent(1, 'finished from the main window')
+    await page("document.getElementById('now-finish').click()"); big.destroy(); await sent(2, 'finished from the main window')
+
+    await page("app.settings({ remote: true })"); await begin('Dragged'); { const h = t.windows().hud, b = h.getBounds(); h.setBounds({ ...b, y: b.y - 200 }); await sleep(300); h.webContents.forcefullyCrashRenderer(); await until('new controls', () => { const n = t.windows().hud; return n && n !== h && !n.isDestroyed() && n.isVisible() }) }
+    await sleep(4000); const back = spot().b; must((await seenFromAfar()).orange > 0.08, 'controls that crashed come back for remote viewers'); const length = (Date.now() - t.live().startedAt) / 1000 - 1; t.finish(); await sent(3, 'recorded with new controls')
+    const after = await inVideo(finished[2].video, back, length); must(after.orange < 0.01 && after.dark > 0.6, `and the new ones are covered too (${JSON.stringify(after)})`)
+    await page("app.settings({ remote: false })")
 
     await begin('Controls crash'); t.windows().hud.webContents.forcefullyCrashRenderer()
     await until('new controls', () => { const h = t.windows().hud; return h && !h.isDestroyed() && !h.webContents.isCrashed() && h.isVisible() && h !== hud }); must(!!t.live(), 'crashed controls come back while recording goes on')
-    t.windows().recorder.webContents.forcefullyCrashRenderer(); await sent(2, 'a crashed recorder keeps the recording')
-    await begin('Disk'); t.live().out.destroy(Object.assign(new Error('no space'), { code: 'ENOSPC' })); await sent(3, 'a write error keeps the recording')
+    t.windows().recorder.webContents.forcefullyCrashRenderer(); await sent(4, 'a crashed recorder keeps the recording')
+    await begin('Disk'); t.live().out.destroy(Object.assign(new Error('no space'), { code: 'ENOSPC' })); await sent(5, 'a write error keeps the recording')
     await begin('Again')
     const { uIOhook } = require('uiohook-napi'), watching = uIOhook.listenerCount('mouseup') > 0 // needs permission on a Mac
     if (process.platform === 'win32' || watching) { uIOhook.emit('mousedown', { x: 200, y: 200, button: 1 }); await sleep(400); uIOhook.emit('mouseup', { x: 500, y: 420, button: 1 }) }
-    t.finish(); await sent(4, 'recording works again after all that')
-    if (process.platform === 'win32' || watching) { const drag = finished[3].events.find((e) => e.x2 !== undefined); must(drag && drag.x2 > drag.x && drag.y2 > drag.y && drag.end > drag.t, 'a drag keeps where it ended') }
-    await until('reports', () => problems.length >= 3); must(true, `reports: ${problems.map((p) => p.message).join(' | ')}`)
+    t.finish(); await sent(6, 'recording works again after all that')
+    if (process.platform === 'win32' || watching) { const drag = finished[5].events.find((e) => e.x2 !== undefined); must(drag && drag.x2 > drag.x && drag.y2 > drag.y && drag.end > drag.t, 'a drag keeps where it ended') }
+    await until('reports', () => problems.length >= 4); must(true, `reports: ${problems.map((p) => p.message).join(' | ')}`)
     must(!JSON.stringify(problems).includes(require('node:os').userInfo().username), 'reports leave out the account name')
     await begin('Killed'); await sleep(6000); log('KILL'); process.kill(process.pid, 'SIGKILL')
   } catch (e) { log('FAIL', e.stack); app.exit(1) }
