@@ -1,7 +1,7 @@
 'use strict'
 // Windows only: where a captured window is on screen right now, so clicks can be matched to the picture,
-// and keeping the recording controls in front.
-let api = null, user = null
+// keeping the recording controls in front, and noticing that someone looks at this computer from another one.
+let api = null, user = null, programs = null
 if (process.platform === 'win32') {
   try {
     const koffi = require('koffi')
@@ -11,12 +11,29 @@ if (process.platform === 'win32') {
       const r = {}
       return frame(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, r, koffi.sizeof(RECT)) === 0 ? r : null
     }
-    const u = koffi.load('user32.dll')
+    const u = koffi.load('user32.dll'), k = koffi.load('kernel32.dll')
     user = {
       place: u.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
       next: u.func('intptr_t __stdcall GetWindow(intptr_t hwnd, uint32_t which)'),
       visible: u.func('bool __stdcall IsWindowVisible(intptr_t hwnd)'),
       style: u.func('long __stdcall GetWindowLongW(intptr_t hwnd, int index)'),
+      metric: u.func('int __stdcall GetSystemMetrics(int index)'),
+    }
+    const list = k.func('intptr_t __stdcall CreateToolhelp32Snapshot(uint32_t flags, uint32_t pid)'), close = k.func('bool __stdcall CloseHandle(intptr_t h)')
+    const first = k.func('bool __stdcall Process32FirstW(intptr_t h, void *e)'), next = k.func('bool __stdcall Process32NextW(intptr_t h, void *e)')
+    const session = k.func('bool __stdcall ProcessIdToSessionId(uint32_t pid, _Out_ uint32_t *session)')
+    programs = async () => {
+      // PROCESSENTRY32W, read by hand because this runs during a recording: 568 bytes, the process id at 8, the name from 44.
+      const found = [], e = Buffer.alloc(568)
+      const h = await new Promise((done, no) => list.async(2, 0, (err, v) => (err ? no(err) : done(v)))) // can take 0.3 s, so not on the main thread
+      if (Number(h) === -1) return found
+      e.writeUInt32LE(568, 0)
+      for (let more = first(h, e); more; more = next(h, e)) {
+        const pid = e.readUInt32LE(8)
+        found.push({ name: e.toString('utf16le', 44, 564).split('\0', 1)[0].toLowerCase(), session: () => { const s = [0]; return session(pid, s) ? s[0] : 0 } })
+      }
+      close(h)
+      return found
     }
   } catch (e) { console.error('window tracking is off:', e.message) }
 }
@@ -49,4 +66,12 @@ function bringInFront(w) {
   return behind
 }
 
-module.exports = { insideWindow, bringInFront }
+// These run only while someone is connected. MeshAgent always runs as a service, and in a person's session only when connected.
+const VIEWERS = ['remoting_desktop.exe', 'remote_assistance_host.exe', 'teamviewer_desktop.exe', 'quickassist.exe']
+
+/** Is someone looking at this computer from another one? They see a capture of the screen, without anything that hides from captures. */
+async function viewedRemotely() {
+  try { return !!user && (user.metric(0x1000 /* SM_REMOTESESSION */) !== 0 || (await programs()).some((p) => VIEWERS.includes(p.name) || (p.name === 'meshagent.exe' && p.session() > 0))) } catch { return false }
+}
+
+module.exports = { insideWindow, bringInFront, viewedRemotely }

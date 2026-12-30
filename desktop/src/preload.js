@@ -5,7 +5,7 @@ const call = ['state', 'connect', 'cancelConnect', 'disconnect', 'sources', 'pic
 contextBridge.exposeInMainWorld('app', {
   ...Object.fromEntries(call.map((n) => [n, (...a) => ipcRenderer.invoke(n, ...a)])),
   mac: process.platform === 'darwin',
-  on: (name, fn) => { if (['state', 'tick', 'count', 'rec-start', 'rec-pause', 'rec-stop', 'area', 'about'].includes(name)) ipcRenderer.on(name, (_e, d) => fn(d)) },
+  on: (name, fn) => { if (['state', 'tick', 'count', 'rec-start', 'rec-cover', 'rec-pause', 'rec-stop', 'area', 'about'].includes(name)) ipcRenderer.on(name, (_e, d) => fn(d)) },
   started: () => ipcRenderer.send('rec-started'),
   alive: () => ipcRenderer.send('rec-alive'),
   chunk: (b) => ipcRenderer.send('rec-chunk', b),

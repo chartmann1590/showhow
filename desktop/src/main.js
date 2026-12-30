@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { Api, serverAddress } = require('./api')
 const { InputLog } = require('./input')
-const { insideWindow, bringInFront } = require('./windowrect')
+const { insideWindow, bringInFront, viewedRemotely } = require('./windowrect')
 const { Problems } = require('./problems')
 const { keep, recover } = require('./recovery')
 const { newer } = require('./update')
@@ -26,7 +26,7 @@ const asset = (n) => path.join(__dirname, '..', 'assets', n)
 const ui = (n) => path.join(__dirname, 'ui', n)
 
 // ------------------------------------------------------------------ settings
-let config = { server: '', token: '', user: null, mic: false, launch: false, hint: true, reports: true }
+let config = { server: '', token: '', user: null, mic: false, launch: false, hint: true, reports: true, remote: false }
 function loadConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(file('config.json'), 'utf8'))
@@ -56,7 +56,7 @@ const activeStatus = new Set(['queued', 'processing'])
 
 const view = () => ({
   server: config.server, user: config.user, connected: !!config.token, pairing: pairing && { code: pairing.code, error: pairing.error },
-  mic: config.mic, launch: config.launch, shortcut: mac ? shortcut.replace('Ctrl+', '⌃').replace('Alt+', '⌥').replace('Shift+', '⇧') : shortcut, reports: config.reports, version: app.getVersion(), update,
+  mic: config.mic, launch: config.launch, shortcut: mac ? shortcut.replace('Ctrl+', '⌃').replace('Alt+', '⌥').replace('Shift+', '⇧') : shortcut, reports: config.reports, remote: config.remote, version: app.getVersion(), update,
   recording: live ? { phase: live.phase, paused: !!live.pausedAt, seconds: elapsed() / 1000 } : null,
   jobs: jobs.map((j) => ({ id: j.id, title: j.title, progress: j.progress || 0, error: j.error || '', held: !!j.held, created: j.created })),
   guides: remote.slice(0, 12).map((g) => ({ id: g.id, title: g.title, status: g.status, progress: g.progress, steps: g.steps, created: g.created, duration: g.duration })),
@@ -277,7 +277,7 @@ async function record({ sourceId, area, title, mic }) {
   if (live) throw new Error('A recording is already running. Finish it first.')
   const id = randomUUID()
   fs.mkdirSync(file('recordings'), { recursive: true })
-  live = { id, title: String(title || '').trim().slice(0, 120), source: { id: source.id, kind, capture: source }, area: area || null, display, mic: !!mic, phase: 'count', startedAt: 0, banked: 0, pausedAt: 0, bytes: 0, quiet: 0, ticks: 0, out: fs.createWriteStream(file('recordings', `${id}.webm`)) }
+  live = { id, title: String(title || '').trim().slice(0, 120), source: { id: source.id, kind, capture: source }, area: area || null, display, mic: !!mic, phase: 'count', startedAt: 0, banked: 0, pausedAt: 0, bytes: 0, quiet: 0, ticks: 0, open: false, out: fs.createWriteStream(file('recordings', `${id}.webm`)) }
   live.log = new InputLog({ mac, locate, now: () => (live?.phase === 'live' && !live.pausedAt ? elapsed() : null) })
   const mine = live
   live.out.on('error', (e) => { if (live === mine) { problems.report('A recording could not be written', e); salvage(e.code === 'ENOSPC' ? 'This computer ran out of space.' : 'The recording could not be saved any further.') } })
@@ -292,6 +292,9 @@ async function record({ sourceId, area, title, mic }) {
 
 async function begin(mine, displays, display, area) {
   win?.hide()
+  mine.open = config.remote || await viewedRemotely()
+  if (live !== mine) return
+  if (mine.open) problems.note('the controls are visible to remote viewers')
   const d = displays.find((q) => q.id === display) || screen.getPrimaryDisplay()
   if (area) showFrame(d, area)
   await showHud(d)
@@ -305,7 +308,7 @@ async function begin(mine, displays, display, area) {
   lock(recorder)
   await recorder.loadFile(ui('recorder.html'))
   if (live !== mine) return
-  recorder.webContents.send('rec-start', { mic: live.mic, area: live.area })
+  recorder.webContents.send('rec-start', { mic: live.mic, area: live.area, screen: live.source.kind === 'screen', cover: cover() })
   setTimeout(() => { if (live === mine && mine.phase === 'count') { problems.report('The screen capture never started'); salvage('The recording could not start. Try again.') } }, 20000)
 }
 
@@ -325,13 +328,14 @@ async function showHud(d) {
   const w = 348, h = 76
   hud = new BrowserWindow({ ...overlay, movable: true, focusable: !mac, skipTaskbar: false, icon: asset('tray@2x.png'), title: 'Showhow is recording', width: w, height: h, x: Math.round(d.workArea.x + (d.workArea.width - w) / 2), y: d.workArea.y + d.workArea.height - h - 24 })
   hud.setAlwaysOnTop(true, 'screen-saver')
-  hud.setContentProtection(true) // keeps the controls out of the recording
+  hud.setContentProtection(!live?.open) // keeps the controls out of the recording
   if (mac) hud.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   lock(hud)
   const mine = hud
   hud.on('close', (e) => { if (live && !quitting) { e.preventDefault(); showMain() } }) // closed from the taskbar
   hud.on('page-title-updated', (e) => e.preventDefault())
   hud.on('focus', () => bringInFront(mine))
+  hud.on('move', sendCover)
   await hud.loadFile(ui('hud.html'))
   if (hud !== mine || mine.isDestroyed()) return
   hud.showInactive()
@@ -342,10 +346,33 @@ function showFrame(d, a) {
   frame = new BrowserWindow({ ...overlay, focusable: false, x: Math.round(b.x + a.x * b.width) - pad, y: Math.round(b.y + a.y * b.height) - pad, width: Math.round(a.w * b.width) + pad * 2, height: Math.round(a.h * b.height) + pad * 2 })
   frame.setIgnoreMouseEvents(true)
   frame.setAlwaysOnTop(true, 'screen-saver')
-  frame.setContentProtection(true)
+  frame.setContentProtection(!live?.open)
   frame.loadFile(ui('frame.html'))
   frame.once('ready-to-show', () => frame && !frame.isDestroyed() && frame.showInactive())
 }
+
+/**
+ * Someone who controls this computer from another one sees a capture of the screen. Controls that hide from captures
+ * would be missing there, and with them the way to finish. So then they don't hide, and the recorder paints over them.
+ */
+async function openToViewers() {
+  const mine = live, open = config.remote || await viewedRemotely()
+  if (!live || live !== mine || open === live.open) return
+  live.open = open
+  problems.note(`the controls are ${open ? 'visible to' : 'hidden from'} remote viewers`)
+  if (open) sendCover(); else setTimeout(sendCover, 500) // never a moment in which the recording shows them
+  setTimeout(() => { for (const w of [hud, frame]) if (w && !w.isDestroyed()) w.setContentProtection(!live?.open) }, open ? 200 : 0)
+}
+/** Where the controls are in the recorded picture, from 0 to 1, or null when they aren't in it. */
+function cover() {
+  if (!live?.open || live.source.kind !== 'screen' || !hud || hud.isDestroyed()) return null
+  const b = hud.getBounds(), d = screen.getAllDisplays().find((q) => q.id === live.display)
+  if (!d) return null
+  const a = live.area || { x: 0, y: 0, w: 1, h: 1 }
+  const r = { x: ((b.x - d.bounds.x) / d.bounds.width - a.x) / a.w, y: ((b.y - d.bounds.y) / d.bounds.height - a.y) / a.h, w: b.width / d.bounds.width / a.w, h: b.height / d.bounds.height / a.h }
+  return r.x < 1 && r.y < 1 && r.x + r.w > 0 && r.y + r.h > 0 ? r : null
+}
+const sendCover = () => { if (recorder && !recorder.isDestroyed()) recorder.webContents.send('rec-cover', cover()) }
 
 let ticker = null
 ipcMain.on('rec-started', () => {
@@ -366,7 +393,7 @@ function tick() {
   const seconds = elapsed() / 1000
   for (const w of [hud, win]) if (w && !w.isDestroyed() && w.isVisible()) w.webContents.send('tick', seconds)
   live.ticks++
-  if (live.ticks % 8 === 0) controlsInReach()
+  if (live.ticks % 8 === 0) { controlsInReach(); openToViewers() }
   if (live.ticks % 20 === 0) try { keep(file('recordings'), jobOf(live)) } catch (e) { problems.note(`clicks not saved yet: ${e.message}`) }
   if (live.ticks % 60 === 0) freeSpace().then((free) => { if (free < GB / 2 && live?.phase === 'live') { notify('Recording finished early', 'This computer is almost out of space. What you recorded is saved.'); finish() } })
   if (++live.quiet > 160) { problems.report('The recorder stopped answering'); salvage('The recorder stopped answering.') }
@@ -510,6 +537,7 @@ on('settings', (s) => {
   if (typeof s.launch === 'boolean') { config.launch = s.launch; app.setLoginItemSettings({ openAtLogin: s.launch, args: ['--hidden'] }) }
   if (typeof s.mic === 'boolean') config.mic = s.mic
   if (typeof s.reports === 'boolean') config.reports = s.reports
+  if (typeof s.remote === 'boolean') { config.remote = s.remote; openToViewers() }
   saveConfig(); publish()
 })
 

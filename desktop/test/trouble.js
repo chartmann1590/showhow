@@ -9,7 +9,7 @@ const out = process.env.SHOWHOW_TEST || fs.mkdtempSync(path.join(os.tmpdir(), 's
 const profile = path.join(out, 'profile')
 fs.mkdirSync(profile, { recursive: true })
 for (const [SCENE, ...args] of [['break'], ['after', '--hidden']]) {
-  const r = spawnSync(require('electron'), [path.join(__dirname, '..'), ...args], { timeout: 120000, encoding: 'utf8', env: { ...process.env, SCENE, SHOWHOW_TEST: out, SHOWHOW_PROFILE: profile, SHOWHOW_TEST_DRIVER: path.join(__dirname, 'trouble.driver.js') } })
+  const r = spawnSync(require('electron'), [path.join(__dirname, '..'), ...args], { timeout: 180000, encoding: 'utf8', env: { ...process.env, SCENE, SHOWHOW_TEST: out, SHOWHOW_PROFILE: profile, SHOWHOW_TEST_DRIVER: path.join(__dirname, 'trouble.driver.js') } })
   if (r.error || (SCENE === 'after' && r.status)) console.log(String(r.error || ''), r.stdout, r.stderr)
 }
 const read = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return '' } }

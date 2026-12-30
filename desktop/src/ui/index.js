@@ -24,6 +24,7 @@ function render(s) {
   $('server-name').textContent = `Connected to ${s.server.replace(/^https?:\/\//, '')} as ${s.user?.email || ''}`
   $('launch').checked = s.launch
   $('reports').checked = s.reports
+  $('remote').checked = s.remote
   $('update').hidden = !s.update; $('update').textContent = `Get the new version ${s.update}`
   const r = s.recording
   $('now').hidden = !r; $('setup').hidden = !!r
@@ -111,6 +112,7 @@ $('pair-cancel').onclick = () => app.cancelConnect()
 $('go').onclick = start
 $('mic').onchange = (e) => app.settings({ mic: e.target.checked })
 $('launch').onchange = (e) => app.settings({ launch: e.target.checked })
+$('remote').onchange = (e) => app.settings({ remote: e.target.checked })
 $('reports').onchange = (e) => app.settings({ reports: e.target.checked })
 
 // About and updates

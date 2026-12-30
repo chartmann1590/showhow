@@ -8,6 +8,8 @@
 
 **In the desktop app**: pick a screen, window or area and press **Start recording**, or press `Alt+Shift+R` (`⌥⇧R` on a Mac) anywhere. The same shortcut finishes, and so does the control bar that stays in front. If another app uses that shortcut, the button shows the one Showhow picked instead.
 
+**Controlling the computer from another one?** The control bar normally hides from screen captures, so it isn't in your recording. Remote control apps show a capture too, so Showhow stops hiding the bar while someone is connected with Chrome Remote Desktop, Remote Desktop, TeamViewer, Quick Assist or MeshCentral on Windows. Its spot is covered in the recording. For other apps, and on a Mac, turn on **I control this computer from another one** in the app's settings. Drag the bar if it is in the way.
+
 **Already have a video?** Upload a WebM, MP4 or MOV from the Guides page.
 
 **Found a tutorial on YouTube?** Choose **YouTube link** on the Guides page and paste the address. Showhow saves the video, then watches and transcribes it like any recording. The guide names the video and its channel. It works best with screen tutorials. Private, age-restricted, members-only and live videos can't be used.
